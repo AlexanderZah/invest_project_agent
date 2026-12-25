@@ -1,0 +1,9 @@
+{
+    "name": "Snowball Personal",
+    "short_name": "Snowball",
+    "start_url": "/",
+    "display": "standalone",
+    "background_color": "#0f172a",
+    "theme_color": "#0f172a",
+    "icons": []
+  }

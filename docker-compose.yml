@@ -1,0 +1,50 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: snowball-personal-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: investments
+      POSTGRES_USER: inv
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # tables.sql применится автоматически при первом старте (пустой volume)
+      - ./tables.sql:/docker-entrypoint-initdb.d/01-tables.sql:ro
+    ports:
+      # наружу открываем только если нужно подключаться psql-клиентом с хоста;
+      # можно убрать, если хватает доступа из контейнера app
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inv -d investments"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: ./backend
+    container_name: snowball-personal-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://inv:${POSTGRES_PASSWORD}@db:5432/investments
+      TINKOFF_TOKEN: ${TINKOFF_TOKEN:?set TINKOFF_TOKEN in .env}
+      # ID ваших счетов в Т-Инвестициях (через запятую, порядок сохранится)
+      # Оставьте пустым — тогда приложение подтянет все счета, а вы привяжете их
+      # к типам iis / regular через интерфейс
+      TINKOFF_ACCOUNT_IDS: ${TINKOFF_ACCOUNT_IDS:-}
+      SYNC_HOUR_MSK: ${SYNC_HOUR_MSK:-23}
+      SYNC_MINUTE_MSK: ${SYNC_MINUTE_MSK:-55}
+      TZ: Europe/Moscow
+      SSL_CERT_FILE: /app/certs/russian_trusted_ca_bundle.pem
+      REQUESTS_CA_BUNDLE: /app/certs/russian_trusted_ca_bundle.pem
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./frontend:/app/frontend:ro
+      - ./certs:/app/certs:ro
+
+volumes:
+  pgdata:

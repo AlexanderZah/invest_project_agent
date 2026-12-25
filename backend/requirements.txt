@@ -1,0 +1,22 @@
+# --- веб-фреймворк и ASGI-сервер ---
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+
+# --- работа с БД ---
+sqlalchemy==2.0.36
+psycopg[binary]==3.2.3
+alembic==1.14.0
+
+# --- HTTP-клиент для API Т-Инвестиций ---
+httpx==0.28.1
+
+# --- валидация и настройки ---
+pydantic==2.10.4
+pydantic-settings==2.7.0
+
+# --- планировщик ежедневной синхронизации ---
+apscheduler==3.11.0
+
+# --- утилиты ---
+python-dateutil==2.9.0.post0
+tenacity==9.0.0
