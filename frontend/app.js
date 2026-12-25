@@ -75,20 +75,25 @@ function pctClass(value) {
 
 // ---------- Табы ----------
 
+function activateTab(tab) {
+  const btn = document.querySelector(`.tabs button[data-tab="${tab}"]`);
+  if (!btn) return false;
+  document.querySelectorAll(".tabs button").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+  btn.classList.add("active");
+  document.getElementById("tab-" + tab).classList.add("active");
+  if (tab === "dashboard") loadChart();
+  if (tab === "instruments") loadInstruments();
+  if (tab === "calendar") loadCalendar();
+  if (tab === "calculator") {
+    loadAccountsIntoSelects().then(() => loadContributionHint());
+  }
+  if (tab === "settings") loadSettings();
+  return true;
+}
+
 document.querySelectorAll(".tabs button").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tabs button").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
-    btn.classList.add("active");
-    document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
-    if (btn.dataset.tab === "dashboard") loadChart();
-    if (btn.dataset.tab === "instruments") loadInstruments();
-    if (btn.dataset.tab === "calendar") loadCalendar();
-    if (btn.dataset.tab === "calculator") {
-      loadAccountsIntoSelects().then(() => loadContributionHint());
-    }
-    if (btn.dataset.tab === "settings") loadSettings();
-  });
+  btn.addEventListener("click", () => activateTab(btn.dataset.tab));
 });
 
 // ---------- Дашборд ----------
@@ -357,6 +362,213 @@ const TYPE_LABELS = {
   other: "Прочее",
 };
 
+// --- Сортировка таблицы инструментов ---
+
+const INST_SORT_STORAGE_KEY = "inst-sort";
+let instrumentsData = [];
+// По умолчанию — как отдаёт бэкенд: по стоимости вниз.
+let instSort = { key: "current_value", dir: "desc" };
+
+// Ключи сортировки, которые сравниваются как строки (остальные — как числа).
+const INST_TEXT_SORT_KEYS = new Set(["ticker", "type"]);
+// Полный список допустимых ключей (заголовки таблицы + «Тип» из селекта).
+const INST_SORT_KEYS = new Set([
+  "ticker",
+  "type",
+  "quantity",
+  "current_value",
+  "weight_pct",
+  "invested",
+  "unrealized_pnl",
+  "received_income",
+  "forward_income_total",
+  "forward_yield_pct",
+  "xirr_pct",
+  "total_pnl",
+]);
+
+function instSortIsText(key) {
+  return INST_TEXT_SORT_KEYS.has(key);
+}
+
+function instTypeLabel(it) {
+  return it.is_money_fund ? "Ден. фонд" : (TYPE_LABELS[it.type] || it.type || "");
+}
+
+function loadInstSort() {
+  try {
+    const raw = localStorage.getItem(INST_SORT_STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved.key !== "string") return;
+    if (saved.dir !== "asc" && saved.dir !== "desc") return;
+    if (!INST_SORT_KEYS.has(saved.key)) return;
+    instSort = { key: saved.key, dir: saved.dir };
+  } catch (e) {
+    // Повреждённое состояние — используем сортировку по умолчанию.
+  }
+}
+
+function saveInstSort() {
+  try {
+    localStorage.setItem(INST_SORT_STORAGE_KEY, JSON.stringify(instSort));
+  } catch (e) {
+    // localStorage может быть недоступен — не критично.
+  }
+}
+
+function sortInstruments(list) {
+  const { key, dir } = instSort;
+  const factor = dir === "asc" ? 1 : -1;
+  const isText = instSortIsText(key);
+
+  // Сортировка по типу: сначала по названию типа (Акция, Облигация, …),
+  // внутри одного типа — по тикеру, чтобы порядок был предсказуемым.
+  const typeCmp = (a, b) => {
+    const byType = instTypeLabel(a).localeCompare(instTypeLabel(b), "ru");
+    if (byType !== 0) return byType * factor;
+    return String(a.ticker ?? "").localeCompare(String(b.ticker ?? ""), "ru");
+  };
+
+  return [...list].sort((a, b) => {
+    if (key === "type") return typeCmp(a, b);
+
+    if (isText) {
+      const av = String(a[key] ?? "").toLowerCase();
+      const bv = String(b[key] ?? "").toLowerCase();
+      return av.localeCompare(bv, "ru") * factor;
+    }
+
+    const av = a[key] === null || a[key] === undefined || a[key] === "" ? null : Number(a[key]);
+    const bv = b[key] === null || b[key] === undefined || b[key] === "" ? null : Number(b[key]);
+
+    // Пустые значения (например, XIRR = null) всегда в конце списка.
+    if (av === null && bv === null) return 0;
+    if (av === null) return 1;
+    if (bv === null) return -1;
+
+    return (av - bv) * factor;
+  });
+}
+
+function updateInstSortIndicators() {
+  document.querySelectorAll("#tab-instruments th[data-sort]").forEach((th) => {
+    const active = th.dataset.sort === instSort.key;
+    th.classList.toggle("sorted", active);
+    th.setAttribute("aria-sort", active ? (instSort.dir === "asc" ? "ascending" : "descending") : "none");
+    const arrow = th.querySelector(".sort-arrow");
+    if (arrow) arrow.textContent = active ? (instSort.dir === "asc" ? "▲" : "▼") : "⇅";
+  });
+
+  const sel = document.getElementById("inst-sort");
+  if (sel) sel.value = instSort.key;
+
+  const dirBtn = document.getElementById("inst-sort-dir");
+  if (dirBtn) {
+    dirBtn.textContent = instSort.dir === "asc" ? "↑" : "↓";
+    dirBtn.title = instSort.dir === "asc" ? "По возрастанию" : "По убыванию";
+  }
+}
+
+function renderInstrumentsTable() {
+  const tbody = document.getElementById("inst-body");
+  const rows = sortInstruments(instrumentsData);
+  tbody.innerHTML = "";
+
+  for (const it of rows) {
+    const typeLabel = instTypeLabel(it);
+    const pnlClass = Number(it.unrealized_pnl) >= 0 ? "positive" : "negative";
+    const totalClass = Number(it.total_pnl) >= 0 ? "positive" : "negative";
+    const isForecast = Number(it.forward_income_forecast) > 0 && Number(it.forward_income_declared) === 0;
+
+    tbody.innerHTML += `
+      <tr>
+        <td data-label="Тикер">
+          <b>${it.ticker}</b><br>
+          <span class="muted-small">${typeLabel}</span>
+        </td>
+        <td data-label="Кол-во">${fmtQty(it.quantity)}</td>
+        <td data-label="Стоимость">${fmtMoney(it.current_value)}</td>
+        <td data-label="Вес">${fmtPct(it.weight_pct)}</td>
+        <td data-label="Вложено">${fmtMoney(it.invested)}</td>
+        <td data-label="Нереал. P&amp;L" class="${pnlClass}">
+          ${fmtMoney(it.unrealized_pnl)}<br>
+          <span class="muted-small">${fmtPct(it.unrealized_pnl_pct)}</span>
+        </td>
+        <td data-label="Получено">${fmtMoney(it.received_income)}</td>
+        <td data-label="Годовой доход">
+          ${fmtMoney(it.forward_income_total)}
+          ${isForecast ? '<br><span class="muted-small forecast">прогноз</span>' : ''}
+        </td>
+        <td data-label="Fwd Yield" class="positive">${fmtPct(it.forward_yield_pct)}</td>
+        <td data-label="XIRR" title="Период: ${it.xirr_period_days} дн.">${fmtXirr(it.xirr_pct, it.xirr_period_days)}</td>
+        <td data-label="Итого P&amp;L" class="${totalClass}">
+          ${fmtMoney(it.total_pnl)}<br>
+          <span class="muted-small">${fmtPct(it.total_pnl_pct)}</span>
+        </td>
+      </tr>
+    `;
+  }
+
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:var(--muted)">Нет инструментов в портфеле</td></tr>';
+  }
+}
+
+function initInstrumentsSorting() {
+  loadInstSort();
+  updateInstSortIndicators();
+
+  // Общий обработчик: применяет новый ключ/направление и перерисовывает таблицу.
+  const applySort = (key, dir) => {
+    instSort.key = key;
+    instSort.dir = dir;
+    saveInstSort();
+    updateInstSortIndicators();
+    renderInstrumentsTable();
+  };
+
+  const toggleSortByKey = (key) => {
+    if (!INST_SORT_KEYS.has(key)) return;
+    if (instSort.key === key) {
+      applySort(key, instSort.dir === "asc" ? "desc" : "asc");
+    } else {
+      // Текст — по возрастанию (А→Я), числа — по убыванию (крупные сверху).
+      applySort(key, instSortIsText(key) ? "asc" : "desc");
+    }
+  };
+
+  document.querySelectorAll("#tab-instruments th[data-sort]").forEach((th) => {
+    th.tabIndex = 0;
+    th.setAttribute("role", "button");
+    th.addEventListener("click", () => toggleSortByKey(th.dataset.sort));
+    th.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      toggleSortByKey(th.dataset.sort);
+    });
+  });
+
+  const sel = document.getElementById("inst-sort");
+  if (sel) {
+    sel.addEventListener("change", () => {
+      const key = sel.value;
+      if (!INST_SORT_KEYS.has(key)) return;
+      applySort(key, instSortIsText(key) ? "asc" : "desc");
+    });
+  }
+
+  const dirBtn = document.getElementById("inst-sort-dir");
+  if (dirBtn) {
+    dirBtn.addEventListener("click", () => {
+      instSort.dir = instSort.dir === "asc" ? "desc" : "asc";
+      saveInstSort();
+      updateInstSortIndicators();
+      renderInstrumentsTable();
+    });
+  }
+}
+
 async function loadInstruments() {
   const accountId = document.getElementById("inst-account").value;
   let url = "/api/analytics/instruments";
@@ -382,48 +594,9 @@ async function loadInstruments() {
       </div>
     `;
 
-
-    const tbody = document.getElementById("inst-body");
-    tbody.innerHTML = "";
-
-    for (const it of data.instruments) {
-      const typeLabel = it.is_money_fund ? "Ден. фонд" : (TYPE_LABELS[it.type] || it.type);
-      const pnlClass = Number(it.unrealized_pnl) >= 0 ? "positive" : "negative";
-      const totalClass = Number(it.total_pnl) >= 0 ? "positive" : "negative";
-      const isForecast = Number(it.forward_income_forecast) > 0 && Number(it.forward_income_declared) === 0;
-
-      tbody.innerHTML += `
-        <tr>
-          <td data-label="Тикер">
-            <b>${it.ticker}</b><br>
-            <span class="muted-small">${typeLabel}</span>
-          </td>
-          <td data-label="Кол-во">${fmtQty(it.quantity)}</td>
-          <td data-label="Стоимость">${fmtMoney(it.current_value)}</td>
-          <td data-label="Вес">${fmtPct(it.weight_pct)}</td>
-          <td data-label="Вложено">${fmtMoney(it.invested)}</td>
-          <td data-label="Нереал. P&amp;L" class="${pnlClass}">
-            ${fmtMoney(it.unrealized_pnl)}<br>
-            <span class="muted-small">${fmtPct(it.unrealized_pnl_pct)}</span>
-          </td>
-          <td data-label="Получено">${fmtMoney(it.received_income)}</td>
-          <td data-label="Годовой доход">
-            ${fmtMoney(it.forward_income_total)}
-            ${isForecast ? '<br><span class="muted-small forecast">прогноз</span>' : ''}
-          </td>
-          <td data-label="Fwd Yield" class="positive">${fmtPct(it.forward_yield_pct)}</td>
-          <td data-label="XIRR" title="Период: ${it.xirr_period_days} дн.">${fmtXirr(it.xirr_pct, it.xirr_period_days)}</td>
-          <td data-label="Итого P&amp;L" class="${totalClass}">
-            ${fmtMoney(it.total_pnl)}<br>
-            <span class="muted-small">${fmtPct(it.total_pnl_pct)}</span>
-          </td>
-        </tr>
-      `;
-    }
-
-    if (!data.instruments.length) {
-      tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:var(--muted)">Нет инструментов в портфеле</td></tr>';
-    }
+    instrumentsData = data.instruments || [];
+    renderInstrumentsTable();
+    updateInstSortIndicators();
 
     // Справка по XIRR (обновляем/создаём блок один раз)
     let helpEl = document.getElementById("xirr-help");
@@ -679,8 +852,16 @@ document.getElementById("btn-refresh").addEventListener("click", async () => {
 // ---------- Инициализация ----------
 
 loadSummary();
+initInstrumentsSorting();
 loadAccountsIntoSelects().then(() => loadChart());
 
+// Deep-link: /?tab=instruments открывает нужную вкладку
+const requestedTab = new URLSearchParams(location.search).get("tab");
+if (requestedTab) activateTab(requestedTab);
+
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
+  navigator.serviceWorker
+    .register("/sw.js", { updateViaCache: "none" })
+    .then((reg) => reg.update().catch(() => {}))
+    .catch(() => {});
 }

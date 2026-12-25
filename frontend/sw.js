@@ -1,9 +1,12 @@
-// Простейший service worker: кэшируем статику, API — всегда из сети.
-const CACHE = "snowball-v1";
+// Service worker: API — всегда из сети, статику берём из сети (чтобы обновления
+// интерфейса приезжали сразу), а кэш используем только как офлайн-фолбэк.
+const CACHE = "snowball-v3";
 const STATIC = ["/", "/index.html", "/style.css", "/app.js", "/manifest.json"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(STATIC)));
+  event.waitUntil(
+    caches.open(CACHE).then((c) => c.addAll(STATIC)).catch(() => {})
+  );
   self.skipWaiting();
 });
 
@@ -18,9 +21,21 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
+  // Только свой origin и только GET
+  if (url.origin !== self.location.origin) return;
+  if (event.request.method !== "GET") return;
   // API — только сеть, чтобы не показывать устаревшие данные
   if (url.pathname.startsWith("/api/")) return;
+
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    fetch(event.request)
+      .then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(event.request, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

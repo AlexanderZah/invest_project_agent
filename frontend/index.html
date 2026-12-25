@@ -66,23 +66,40 @@
             <option value="">Все</option>
           </select>
         </label>
+        <label>Сортировка:
+          <select id="inst-sort">
+            <option value="current_value">Стоимость</option>
+            <option value="ticker">Тикер</option>
+            <option value="type">Тип</option>
+            <option value="quantity">Кол-во</option>
+            <option value="weight_pct">Вес</option>
+            <option value="invested">Вложено</option>
+            <option value="unrealized_pnl">Нереал. P&amp;L</option>
+            <option value="received_income">Получено</option>
+            <option value="forward_income_total">Годовой доход</option>
+            <option value="forward_yield_pct">Fwd Yield</option>
+            <option value="xirr_pct">XIRR</option>
+            <option value="total_pnl">Итого P&amp;L</option>
+          </select>
+        </label>
+        <button type="button" id="inst-sort-dir" class="sort-dir-btn" title="Направление сортировки">↓</button>
       </div>
       <div id="inst-summary" class="cards"></div>
       <div class="table-wrap">
         <table class="table instruments-table">
           <thead>
             <tr>
-              <th>Тикер</th>
-              <th>Кол-во</th>
-              <th>Стоимость</th>
-              <th>Вес</th>
-              <th>Вложено</th>
-              <th>Нереал. P&amp;L</th>
-              <th>Получено</th>
-              <th>Годовой доход</th>
-              <th>Fwd Yield</th>
-              <th>XIRR</th>
-              <th>Итого P&amp;L</th>
+              <th class="sortable" data-sort="ticker">Тикер<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="quantity">Кол-во<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="current_value">Стоимость<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="weight_pct">Вес<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="invested">Вложено<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="unrealized_pnl">Нереал. P&amp;L<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="received_income">Получено<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="forward_income_total">Годовой доход<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="forward_yield_pct">Fwd Yield<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="xirr_pct">XIRR<span class="sort-arrow"></span></th>
+              <th class="sortable" data-sort="total_pnl">Итого P&amp;L<span class="sort-arrow"></span></th>
             </tr>
           </thead>
           <tbody id="inst-body"></tbody>
