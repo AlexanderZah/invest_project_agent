@@ -85,11 +85,10 @@
     <!-- ИНСТРУМЕНТЫ -->
     <section id="tab-instruments" class="tab">
       <div id="inst-list-view">
+        <div class="inst-accounts-row" id="inst-accounts" role="group" aria-label="Портфели"></div>
         <div class="toolbar">
-          <label>Портфель:
-            <select id="inst-account">
-              <option value="">Все</option>
-            </select>
+          <label class="inst-search">Поиск:
+            <input id="inst-search" type="search" placeholder="Тикер или название" autocomplete="off" />
           </label>
           <label>Сортировка:
             <select id="inst-sort">
@@ -107,7 +106,19 @@
           <button type="button" id="inst-sort-dir" class="sort-dir-btn" title="Направление сортировки">↓</button>
         </div>
         <div id="inst-summary" class="cards"></div>
-        <div id="inst-weights" class="weights" hidden></div>
+        <div id="inst-weights" class="weights" hidden>
+          <div class="weights-head">
+            <div class="weights-title">Состав портфеля</div>
+            <label class="weights-threshold">Мелкие &lt;
+              <select id="inst-other-threshold" title="Позиции меньше этой доли объединяются в «Другое»">
+                <option value="2">2%</option>
+                <option value="5" selected>5%</option>
+                <option value="10">10%</option>
+              </select>
+            </label>
+          </div>
+          <div id="inst-weights-body"></div>
+        </div>
         <div class="table-wrap">
           <table class="table instruments-table">
             <thead>
@@ -213,8 +224,14 @@
         <button type="submit" class="primary">Сохранить</button>
       </form>
 
-      <h2>Типы счетов</h2>
+      <h2>Портфели</h2>
+      <p class="muted-small">
+        Переименуйте портфель, измените тип или удалите его вместе с позициями,
+        операциями и историей. Удалённый портфель не вернётся при синхронизации —
+        его можно восстановить ниже.
+      </p>
       <div id="account-settings"></div>
+      <div id="hidden-accounts"></div>
 
       <h2>Резервная копия</h2>
       <p class="muted-small">

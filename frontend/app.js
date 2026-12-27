@@ -188,21 +188,94 @@ async function loadSummary() {
 // Справочник счетов (id → {name, account_type}) для подписей в таблице и карточке
 const accountsById = new Map();
 
+// Мультивыбор портфелей во вкладке «Инструменты» (пусто = «Все»).
+const INST_ACCOUNTS_STORAGE_KEY = "inst-accounts";
+let instSelectedAccounts = loadInstSelectedAccounts();
+
+function loadInstSelectedAccounts() {
+  try {
+    const raw = localStorage.getItem(INST_ACCOUNTS_STORAGE_KEY);
+    if (!raw) return [];
+    const saved = JSON.parse(raw);
+    if (!Array.isArray(saved)) return [];
+    return saved.map(Number).filter((n) => Number.isFinite(n));
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveInstSelectedAccounts() {
+  try {
+    localStorage.setItem(INST_ACCOUNTS_STORAGE_KEY, JSON.stringify(instSelectedAccounts));
+  } catch (e) {
+    // localStorage может быть недоступен — не критично.
+  }
+}
+
+/** Выбранные портфели (только существующие; пусто = все). */
+function getSelectedInstAccountIds() {
+  return instSelectedAccounts.filter((id) => accountsById.has(Number(id)));
+}
+
+/** Чипы-переключатели портфелей: «Все» + каждый портфель (мультивыбор). */
+function renderInstAccountChips(accounts) {
+  const el = document.getElementById("inst-accounts");
+  if (!el) return;
+  const list = accounts || [...accountsById.values()];
+  const selected = new Set(getSelectedInstAccountIds());
+  const allActive = selected.size === 0;
+  el.innerHTML = `
+    <button type="button" class="chip${allActive ? " active" : ""}" data-acc-chip="all" aria-pressed="${allActive}">Все</button>
+    ${list
+      .map((a) => {
+        const active = selected.has(Number(a.id));
+        return `<button type="button" class="chip${active ? " active" : ""}" data-acc-chip="${a.id}" aria-pressed="${active}">${escapeHtml(a.name)}</button>`;
+      })
+      .join("")}
+  `;
+}
+
+function initInstAccountChips() {
+  const el = document.getElementById("inst-accounts");
+  if (!el) return;
+  el.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-acc-chip]");
+    if (!btn) return;
+    if (btn.dataset.accChip === "all") {
+      instSelectedAccounts = [];
+    } else {
+      const id = Number(btn.dataset.accChip);
+      if (!Number.isFinite(id)) return;
+      const set = new Set(getSelectedInstAccountIds());
+      if (set.has(id)) set.delete(id);
+      else set.add(id);
+      instSelectedAccounts = [...set];
+    }
+    saveInstSelectedAccounts();
+    renderInstAccountChips();
+    loadInstruments();
+  });
+}
+
 async function loadAccountsIntoSelects() {
   try {
     const accounts = await api("/api/accounts");
     accountsById.clear();
     for (const a of accounts) accountsById.set(Number(a.id), a);
-    for (const id of ["calendar-account", "calc-account", "inst-account", "chart-account"]) {
+    for (const id of ["calendar-account", "calc-account", "chart-account"]) {
       const sel = document.getElementById(id);
       if (!sel) continue;
       const current = sel.value;
       sel.innerHTML = '<option value="">Все</option>';
       for (const a of accounts) {
-        sel.innerHTML += `<option value="${a.id}">${a.name}</option>`;
+        sel.innerHTML += `<option value="${a.id}">${escapeHtml(a.name)}</option>`;
       }
       sel.value = current;
     }
+    // Портфель могли удалить — убираем его из выбранных.
+    instSelectedAccounts = instSelectedAccounts.filter((id) => accountsById.has(Number(id)));
+    saveInstSelectedAccounts();
+    renderInstAccountChips(accounts);
   } catch (e) {
     console.error(e);
   }
@@ -498,8 +571,34 @@ const INST_SORT_STORAGE_KEY = "inst-sort";
 let instrumentsData = [];
 // Отсортированные строки последнего рендера (для drill-down по клику)
 let instRows = [];
+// Все строки выбранных портфелей (без поиска) — для кольцевой диаграммы весов
+let instWeightRows = [];
+// Строка поиска по тикеру/названию
+let instSearch = "";
+// Порог «Другое» на диаграмме весов, % (позиции меньше порога объединяются)
+const INST_THRESHOLD_STORAGE_KEY = "inst-other-threshold";
+const INST_THRESHOLD_OPTIONS = [2, 5, 10];
+let instOtherThreshold = loadInstThreshold();
 // По умолчанию — как отдаёт бэкенд: по стоимости вниз.
 let instSort = { key: "current_value", dir: "desc" };
+
+function loadInstThreshold() {
+  try {
+    const saved = Number(localStorage.getItem(INST_THRESHOLD_STORAGE_KEY));
+    if (INST_THRESHOLD_OPTIONS.includes(saved)) return saved;
+  } catch (e) {
+    // localStorage может быть недоступен — берём значение по умолчанию.
+  }
+  return 5;
+}
+
+function saveInstThreshold() {
+  try {
+    localStorage.setItem(INST_THRESHOLD_STORAGE_KEY, String(instOtherThreshold));
+  } catch (e) {
+    // не критично
+  }
+}
 
 // Ключи сортировки, которые сравниваются как строки (остальные — как числа).
 const INST_TEXT_SORT_KEYS = new Set(["ticker", "type", "name"]);
@@ -520,13 +619,35 @@ const INST_SORT_KEYS = new Set([
 const INST_COLORS = [
   "#38bdf8", "#a78bfa", "#f472b6", "#22c55e", "#eab308",
   "#fb923c", "#60a5fa", "#2dd4bf", "#f87171", "#c084fc",
+  "#facc15", "#4ade80", "#f97316", "#818cf8", "#e879f9", "#14b8a6",
 ];
+// Цвет объединённого сегмента «Другое»
+const INST_OTHER_COLOR = "#64748b";
 
 function instColor(it) {
   const key = String(it.ticker || "");
   let h = 0;
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) % 9973;
   return INST_COLORS[h % INST_COLORS.length];
+}
+
+/** Портфели строки (агрегированная строка приходит с разбивкой accounts). */
+function instRowAccounts(it) {
+  if (Array.isArray(it.accounts) && it.accounts.length) return it.accounts;
+  if (it.account_id !== null && it.account_id !== undefined) {
+    return [{ account_id: it.account_id }];
+  }
+  return [];
+}
+
+/** Поиск по тикеру/названию: все слова запроса должны встретиться. */
+function instRowMatches(it, query) {
+  if (!query) return true;
+  const hay = `${it.ticker || ""} ${it.name || ""}`.toLowerCase();
+  return query
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((part) => hay.includes(part));
 }
 
 function instSortIsText(key) {
@@ -613,73 +734,189 @@ function updateInstSortIndicators() {
   }
 }
 
-/** Верхняя полоса «Состав портфеля»: доли инструментов по стоимости. */
+/**
+ * Кольцевая диаграмма «Состав портфеля»: доли инструментов по стоимости.
+ * Позиции с долей меньше порога объединяются в сегмент «Другое».
+ */
 function renderInstWeights(rows) {
   const el = document.getElementById("inst-weights");
-  if (!el) return;
+  const body = document.getElementById("inst-weights-body");
+  if (!el || !body) return;
+
+  const thresholdSel = document.getElementById("inst-other-threshold");
+  if (thresholdSel) thresholdSel.value = String(instOtherThreshold);
 
   const total = rows.reduce((sum, it) => sum + (Number(it.current_value) || 0), 0);
   if (!rows.length || total <= 0) {
     el.hidden = true;
-    el.innerHTML = "";
+    body.innerHTML = "";
     return;
   }
   el.hidden = false;
 
-  // Одинаковые тикеры (в разных портфелях) различаем по названию счёта.
-  const tickerCounts = new Map();
-  for (const it of rows) {
-    tickerCounts.set(it.ticker, (tickerCounts.get(it.ticker) || 0) + 1);
+  const sorted = rows
+    .filter((it) => (Number(it.current_value) || 0) > 0)
+    .sort((a, b) => Number(b.current_value) - Number(a.current_value));
+
+  const threshold = instOtherThreshold;
+  const big = [];
+  const small = [];
+  for (const it of sorted) {
+    const share = ((Number(it.current_value) || 0) / total) * 100;
+    if (share < threshold) small.push(it);
+    else big.push(it);
+  }
+  // Порог не должен «съесть» весь портфель: крупнейшая позиция остаётся отдельной.
+  if (!big.length && small.length) big.push(small.shift());
+
+  const segments = big.map((it, idx) => ({
+    it,
+    color: instColor(it),
+    value: Number(it.current_value) || 0,
+    share: ((Number(it.current_value) || 0) / total) * 100,
+    isOther: false,
+    idx,
+  }));
+  const otherValue = small.reduce((sum, it) => sum + (Number(it.current_value) || 0), 0);
+  if (small.length) {
+    segments.push({
+      it: null,
+      items: small,
+      color: INST_OTHER_COLOR,
+      value: otherValue,
+      share: (otherValue / total) * 100,
+      isOther: true,
+    });
   }
 
-  const segments = rows
-    .map((it) => ({
-      it,
-      color: instColor(it),
-      share: ((Number(it.current_value) || 0) / total) * 100,
-    }))
-    .filter((s) => s.share > 0);
+  const gap = segments.length > 1 ? 0.8 : 0;
+  let offset = 0;
+  const circles = segments
+    .map((s, i) => {
+      const draw = Math.max(s.share - gap, 0.2);
+      const title = s.isOther
+        ? `Другое · ${s.items.length} поз. · ${fmtPct(s.share)} · ${fmtMoney(s.value)}`
+        : `${s.it.ticker} · ${fmtPct(s.share)} · ${fmtMoney(s.value)}`;
+      const seg = `<circle class="donut-seg" cx="60" cy="60" r="46" fill="none" stroke="${s.color}" stroke-width="14" pathLength="100" stroke-dasharray="${draw.toFixed(3)} ${(100 - draw).toFixed(3)}" stroke-dashoffset="${(-offset).toFixed(3)}" transform="rotate(-90 60 60)" data-seg="${s.isOther ? "other" : i}"><title>${escapeHtml(title)}</title></circle>`;
+      offset += s.share;
+      return seg;
+    })
+    .join("");
 
-  el.innerHTML = `
-    <div class="weights-title">Состав портфеля</div>
-    <div class="weights-bar">
-      ${segments
-        .map(
-          (s) =>
-            `<span style="width:${s.share.toFixed(2)}%;background:${s.color}" title="${escapeHtml(s.it.ticker)} · ${fmtPct(s.share.toFixed(2))}"></span>`
-        )
-        .join("")}
-    </div>
-    <div class="weights-legend">
-      ${segments
-        .map((s) => {
-          const acc = accountsById.get(Number(s.it.account_id));
-          const needAcc = tickerCounts.get(s.it.ticker) > 1 && acc;
-          const label = needAcc ? `${s.it.ticker} · ${acc.name}` : s.it.ticker;
-          return `<span><i class="dot" style="background:${s.color}"></i>${escapeHtml(label)} ${fmtPct(s.share.toFixed(2))}</span>`;
-        })
-        .join("")}
+  const legend = segments
+    .map((s, i) =>
+      s.isOther
+        ? `<span class="legend-item other"><i class="dot" style="background:${s.color}"></i>Другое · ${s.items.length} · ${fmtPct(s.share)}</span>`
+        : `<button type="button" class="legend-item" data-legend-idx="${i}"><i class="dot" style="background:${s.color}"></i>${escapeHtml(s.it.ticker)} ${fmtPct(s.share)}</button>`
+    )
+    .join("");
+
+  const otherDetails = small.length
+    ? `<details class="weights-other">
+         <summary>Мелкие позиции (${small.length})</summary>
+         <div class="weights-other-list">
+           ${small
+             .map(
+               (it, i) =>
+                 `<button type="button" class="other-item" data-other-idx="${i}"><span>${escapeHtml(it.ticker)}</span><span>${fmtPct(((Number(it.current_value) || 0) / total) * 100)} · ${fmtMoney(it.current_value)}</span></button>`
+             )
+             .join("")}
+         </div>
+       </details>`
+    : "";
+
+  const topShare = ((Number(sorted[0].current_value) || 0) / total) * 100;
+  const top3Value = sorted.slice(0, 3).reduce((sum, it) => sum + (Number(it.current_value) || 0), 0);
+  const top3Share = (top3Value / total) * 100;
+  const insights = [
+    `Крупнейшая: ${sorted[0].ticker} · ${fmtPct(topShare)}`,
+    sorted.length > 3 ? `Топ-3: ${fmtPct(top3Share)}` : "",
+    small.length ? `мелких: ${small.length}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  body.innerHTML = `
+    <div class="weights-body">
+      <div class="donut-wrap">
+        <svg class="donut" viewBox="0 0 120 120" role="img" aria-label="Состав портфеля по инструментам">
+          ${circles}
+          <text x="60" y="57" text-anchor="middle" class="donut-total">${escapeHtml(fmtShortMoney(total))} ₽</text>
+          <text x="60" y="71" text-anchor="middle" class="donut-sub">${sorted.length} поз.</text>
+        </svg>
+      </div>
+      <div class="weights-side">
+        <div class="weights-legend">${legend}</div>
+        ${otherDetails}
+        <div class="weights-insights muted-small">${escapeHtml(insights)}</div>
+      </div>
     </div>
   `;
+
+  const openOther = () => {
+    const d = body.querySelector(".weights-other");
+    if (d) {
+      d.open = true;
+      d.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  };
+  body.querySelectorAll(".donut-seg").forEach((seg) => {
+    seg.addEventListener("click", () => {
+      const id = seg.dataset.seg;
+      if (id === "other") {
+        openOther();
+        return;
+      }
+      const s = segments[Number(id)];
+      if (s && s.it) openInstrumentCard(s.it);
+    });
+  });
+  body.querySelectorAll("[data-legend-idx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const s = segments[Number(btn.dataset.legendIdx)];
+      if (s && s.it) openInstrumentCard(s.it);
+    });
+  });
+  body.querySelectorAll("[data-other-idx]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const it = small[Number(btn.dataset.otherIdx)];
+      if (it) openInstrumentCard(it);
+    });
+  });
 }
 
 function renderInstrumentsTable() {
   const tbody = document.getElementById("inst-body");
   if (!tbody) return;
-  const rows = sortInstruments(instrumentsData);
+
+  // Диаграмма весов всегда показывает весь выбранный набор портфелей
+  // (поиск фильтрует только таблицу).
+  const allRows = sortInstruments(instrumentsData);
+  instWeightRows = allRows;
+  renderInstWeights(allRows);
+
+  const query = instSearch.trim().toLowerCase();
+  const rows = query ? allRows.filter((it) => instRowMatches(it, query)) : allRows;
   instRows = rows;
 
-  if (!rows.length) {
+  if (!allRows.length) {
     tbody.innerHTML =
       '<tr><td colspan="7" style="text-align:center;color:var(--muted)">Нет инструментов в портфеле</td></tr>';
-    renderInstWeights([]);
+    return;
+  }
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted)">Ничего не найдено по запросу «${escapeHtml(instSearch.trim())}»</td></tr>`;
     return;
   }
 
   tbody.innerHTML = rows
     .map((it, idx) => {
       const typeLabel = instTypeLabel(it);
-      const acc = accountsById.get(Number(it.account_id));
+      const accTags = instRowAccounts(it)
+        .map((a) => accountsById.get(Number(a.account_id)))
+        .filter(Boolean)
+        .map((a) => `<span class="tag">${escapeHtml(a.name)}</span>`)
+        .join("");
       const pnlClass = pctClass(it.unrealized_pnl_pct);
       const isForecast =
         Number(it.forward_income_forecast) > 0 && Number(it.forward_income_declared) === 0;
@@ -694,7 +931,7 @@ function renderInstrumentsTable() {
               <span class="muted-small">${escapeHtml(it.name || "")}</span>
               <span class="inst-tags">
                 <span class="tag">${escapeHtml(typeLabel)}</span>
-                ${acc ? `<span class="tag">${escapeHtml(acc.name)}</span>` : ""}
+                ${accTags}
               </span>
             </div>
           </td>
@@ -719,8 +956,6 @@ function renderInstrumentsTable() {
       `;
     })
     .join("");
-
-  renderInstWeights(rows);
 }
 
 // --- Карточка инструмента (drill-down) ---
@@ -732,7 +967,12 @@ function instRow(label, value, cls = "") {
 }
 
 function renderInstrumentCard(it) {
-  const acc = accountsById.get(Number(it.account_id));
+  const accList = instRowAccounts(it);
+  const accTags = accList
+    .map((a) => accountsById.get(Number(a.account_id)))
+    .filter(Boolean)
+    .map((a) => `<span class="tag">${escapeHtml(a.name)}</span>`)
+    .join("");
   const typeLabel = instTypeLabel(it);
   const isForecast =
     Number(it.forward_income_forecast) > 0 && Number(it.forward_income_declared) === 0;
@@ -753,6 +993,27 @@ function renderInstrumentCard(it) {
       )}
     </div>
   `;
+
+  // Разбивка по портфелям — когда инструмент есть в нескольких выбранных портфелях
+  let accountsCard = "";
+  if (accList.length > 1) {
+    const totalValue = Number(it.current_value) || 0;
+    accountsCard = `
+      <div class="card">
+        <h3>По портфелям</h3>
+        ${accList
+          .map((a) => {
+            const acc = accountsById.get(Number(a.account_id));
+            const share = totalValue > 0 ? (Number(a.current_value) / totalValue) * 100 : 0;
+            return instRow(
+              escapeHtml(acc ? acc.name : "Портфель"),
+              `${fmtQty(a.quantity)} шт · ${fmtMoney(a.current_value)} · ${fmtPct(share)}`
+            );
+          })
+          .join("")}
+      </div>
+    `;
+  }
 
   const incomeCard = `
     <div class="card">
@@ -777,16 +1038,25 @@ function renderInstrumentCard(it) {
   // Блок облигации — только для облигаций (номинал / дата погашения из T-Invest)
   let bondCard = "";
   if (it.type === "bond" || it.face_value || it.maturity_date) {
-    const days = daysUntil(it.maturity_date);
-    const daysText = days === null ? "—" : days >= 0 ? `${days} дн.` : `${-days} дн. назад`;
-    bondCard = `
-      <div class="card">
-        <h3>Облигация</h3>
-        ${instRow("Номинал", it.face_value ? fmtMoney(it.face_value) : "—")}
-        ${instRow("Погашение", it.maturity_date ? fmtDate(it.maturity_date) : "—")}
-        ${instRow("До погашения", daysText)}
-      </div>
-    `;
+    if (it.face_value || it.maturity_date) {
+      const days = daysUntil(it.maturity_date);
+      const daysText = days === null ? "—" : days >= 0 ? `${days} дн.` : `${-days} дн. назад`;
+      bondCard = `
+        <div class="card">
+          <h3>Облигация</h3>
+          ${instRow("Номинал", it.face_value ? fmtMoney(it.face_value) : "—")}
+          ${instRow("Погашение", it.maturity_date ? fmtDate(it.maturity_date) : "—")}
+          ${instRow("До погашения", daysText)}
+        </div>
+      `;
+    } else {
+      bondCard = `
+        <div class="card">
+          <h3>Облигация</h3>
+          <div class="muted-small">Номинал и дата погашения появятся после синхронизации с Т-Инвестициями.</div>
+        </div>
+      `;
+    }
   }
 
   return `
@@ -797,7 +1067,7 @@ function renderInstrumentCard(it) {
           <div class="muted-small inst-name">${escapeHtml(it.name || "")}</div>
           <div class="inst-tags">
             <span class="tag">${escapeHtml(typeLabel)}</span>
-            ${acc ? `<span class="tag">${escapeHtml(acc.name)}</span>` : ""}
+            ${accTags}
           </div>
         </div>
         <div class="inst-price">
@@ -807,6 +1077,7 @@ function renderInstrumentCard(it) {
       </div>
       <div class="cards">
         ${positionCard}
+        ${accountsCard}
         ${incomeCard}
         ${bondCard}
       </div>
@@ -843,9 +1114,10 @@ function closeInstrumentCard() {
 /** Ближайшие выплаты по инструменту (из того же календаря, что и вкладка «Календарь»). */
 async function loadInstrumentPayouts(it) {
   const token = ++instPayoutsToken;
-  const accountId = document.getElementById("inst-account").value;
+  const accountIds = getSelectedInstAccountIds();
   let url = "/api/analytics/calendar?months=12";
-  if (accountId) url += `&account_id=${accountId}`;
+  if (accountIds.length === 1) url += `&account_id=${accountIds[0]}`;
+  else if (accountIds.length > 1) url += `&account_ids=${accountIds.join(",")}`;
 
   try {
     const data = await api(url);
@@ -963,12 +1235,34 @@ function initInstrumentsSorting() {
       renderInstrumentsTable();
     });
   }
+
+  // Поиск по тикеру/названию (фильтрует только таблицу)
+  const searchInput = document.getElementById("inst-search");
+  if (searchInput) {
+    searchInput.addEventListener("input", () => {
+      instSearch = searchInput.value || "";
+      renderInstrumentsTable();
+    });
+  }
+
+  // Порог объединения мелких позиций в «Другое» на кольцевой диаграмме
+  const thresholdSel = document.getElementById("inst-other-threshold");
+  if (thresholdSel) {
+    thresholdSel.value = String(instOtherThreshold);
+    thresholdSel.addEventListener("change", () => {
+      const value = Number(thresholdSel.value);
+      if (!INST_THRESHOLD_OPTIONS.includes(value)) return;
+      instOtherThreshold = value;
+      saveInstThreshold();
+      renderInstWeights(instWeightRows);
+    });
+  }
 }
 
 async function loadInstruments() {
-  const accountId = document.getElementById("inst-account").value;
-  let url = "/api/analytics/instruments";
-  if (accountId) url += `?account_id=${accountId}`;
+  const accountIds = getSelectedInstAccountIds();
+  let url = "/api/analytics/instruments?group=1";
+  if (accountIds.length) url += `&account_ids=${accountIds.join(",")}`;
 
   try {
     const data = await api(url);
@@ -1026,8 +1320,6 @@ async function loadInstruments() {
     toast("Ошибка загрузки инструментов: " + e.message);
   }
 }
-
-document.getElementById("inst-account").addEventListener("change", loadInstruments);
 
 // ---------- Календарь ----------
 
@@ -1396,15 +1688,22 @@ async function loadSettings() {
     document.getElementById("mf-rate").value = mf.yield_rate;
 
     const accounts = await api("/api/accounts");
+    const hidden = await api("/api/accounts/hidden").catch(() => []);
     const el = document.getElementById("account-settings");
     el.innerHTML = "";
+
+    if (!accounts.length) {
+      el.innerHTML =
+        '<p class="muted-small">Портфелей пока нет — нажмите «Обновить», чтобы загрузить их из Т-Инвестиций.</p>';
+    }
+
     for (const a of accounts) {
       el.innerHTML += `
         <div class="card" style="margin-bottom:8px">
-          <h3>${a.account_id}</h3>
+          <h3>${escapeHtml(a.name)} <span class="muted-small">· ${escapeHtml(a.account_id)}</span></h3>
           <div class="toolbar">
             <label>Имя
-              <input data-acc-name="${a.id}" value="${a.name}" />
+              <input data-acc-name="${a.id}" value="${escapeHtml(a.name)}" />
             </label>
             <label>Тип
               <select data-acc-type="${a.id}">
@@ -1412,7 +1711,19 @@ async function loadSettings() {
                 <option value="regular" ${a.account_type === "regular" ? "selected" : ""}>Обычный</option>
               </select>
             </label>
-            <button data-acc-save="${a.id}">Сохранить</button>
+            <button type="button" data-acc-save="${a.id}">Сохранить</button>
+            <button type="button" data-acc-delete="${a.id}" class="danger">Удалить</button>
+          </div>
+          <div class="confirm-box" data-acc-confirm="${a.id}" hidden>
+            <div class="muted-small">
+              Удалить портфель «${escapeHtml(a.name)}» вместе с позициями, операциями
+              и снапшотами? Он не вернётся при синхронизации — восстановить можно
+              в «Удалённых портфелях».
+            </div>
+            <div class="toolbar" style="margin:8px 0 0">
+              <button type="button" data-acc-delete-confirm="${a.id}" class="danger">Удалить навсегда</button>
+              <button type="button" data-acc-delete-cancel="${a.id}">Отмена</button>
+            </div>
           </div>
         </div>
       `;
@@ -1428,13 +1739,93 @@ async function loadSettings() {
             body: JSON.stringify({ name, account_type: type }),
           });
           toast("Сохранено");
-          loadSummary();
-          loadAccountsIntoSelects();
+          await loadSummary();
+          await loadAccountsIntoSelects();
+          await loadSettings();
         } catch (e) {
           toast("Ошибка: " + e.message);
         }
       });
     });
+
+    // Удаление портфеля: сначала показываем подтверждение внутри карточки.
+    el.querySelectorAll("[data-acc-delete]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const box = el.querySelector(`[data-acc-confirm="${btn.dataset.accDelete}"]`);
+        if (box) box.hidden = !box.hidden;
+      });
+    });
+    el.querySelectorAll("[data-acc-delete-cancel]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const box = el.querySelector(`[data-acc-confirm="${btn.dataset.accDeleteCancel}"]`);
+        if (box) box.hidden = true;
+      });
+    });
+    el.querySelectorAll("[data-acc-delete-confirm]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.accDeleteConfirm;
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/accounts/${id}`, { method: "DELETE" });
+          const removed = res && res.removed;
+          toast(
+            removed
+              ? `Портфель удалён (${removed.positions} поз., ${removed.trades} опер.)`
+              : "Портфель удалён",
+            3500
+          );
+          await loadSettings();
+          await loadSummary();
+          await loadAccountsIntoSelects();
+          await loadChart();
+          const activeTab = document.querySelector(".tabs button.active");
+          if (activeTab && activeTab.dataset.tab === "instruments") loadInstruments();
+          if (isLocalMode()) schedulePayoutNotifications().catch(() => {});
+        } catch (e) {
+          btn.disabled = false;
+          toast("Ошибка: " + e.message);
+        }
+      });
+    });
+
+    // Удалённые портфели (скрыты от синхронизации) можно вернуть
+    const hiddenEl = document.getElementById("hidden-accounts");
+    if (hiddenEl) {
+      if (hidden.length) {
+        hiddenEl.innerHTML = `
+          <h2>Удалённые портфели</h2>
+          <p class="muted-small">
+            Они не появятся при синхронизации. «Вернуть» — портфель снова загрузится
+            из Т-Инвестиций кнопкой «Обновить» (пустым, без старых локальных данных).
+          </p>
+          ${hidden
+            .map(
+              (h) => `
+                <div class="card" style="margin-bottom:8px">
+                  <h3>${escapeHtml(h.name || h.account_id)} <span class="muted-small">· ${escapeHtml(h.account_id)}</span></h3>
+                  <button type="button" data-hidden-restore="${escapeHtml(h.account_id)}">Вернуть в синхронизацию</button>
+                </div>`
+            )
+            .join("")}
+        `;
+        hiddenEl.querySelectorAll("[data-hidden-restore]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            try {
+              await api("/api/accounts/hidden/restore", {
+                method: "POST",
+                body: JSON.stringify({ account_id: btn.dataset.hiddenRestore }),
+              });
+              toast("Портфель вернётся после «Обновить»", 4000);
+              await loadSettings();
+            } catch (e) {
+              toast("Ошибка: " + e.message);
+            }
+          });
+        });
+      } else {
+        hiddenEl.innerHTML = "";
+      }
+    }
   } catch (e) {
     toast("Ошибка загрузки настроек: " + e.message);
   }
@@ -1541,12 +1932,32 @@ async function refreshLastSync() {
     return;
   }
   let iso = null;
+  let hasData = false;
   try {
     iso = await getMeta("last_sync");
+    if (!iso) {
+      // Синхронизация могла пройти частично (ошибка на одном из этапов) или
+      // данные загружены из бэкапа — берём самый свежий этап.
+      const stamps = [];
+      for (const key of ["last_sync_portfolios", "last_sync_payments", "last_sync_trades"]) {
+        const value = await getMeta(key);
+        if (value) stamps.push(String(value));
+      }
+      if (stamps.length) iso = stamps.sort()[stamps.length - 1];
+    }
+    if (!iso) {
+      const accounts = await api("/api/accounts").catch(() => []);
+      hasData = Array.isArray(accounts) && accounts.length > 0;
+    }
   } catch (e) {
     // ignore
   }
-  el.textContent = iso ? fmtSyncTime(iso) : "данных пока нет — нажмите «Обновить»";
+  if (iso) el.textContent = fmtSyncTime(iso);
+  else {
+    el.textContent = hasData
+      ? "данные загружены (без синхронизации)"
+      : "данных пока нет — нажмите «Обновить»";
+  }
 }
 
 async function runSync() {
@@ -1615,6 +2026,7 @@ document.getElementById("onboarding-token-form").addEventListener("submit", asyn
 
 initInstrumentsSorting();
 initInstrumentDrilldown();
+initInstAccountChips();
 
 const ready = isLocalMode() ? seedDefaults().catch(() => {}) : Promise.resolve();
 

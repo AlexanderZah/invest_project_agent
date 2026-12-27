@@ -11,6 +11,7 @@ import {
   computePortfolioHistory,
   computePortfolioXirr,
   listInstrumentsDetailed,
+  listInstrumentsGrouped,
   projectCapital,
 } from "./analytics.js";
 
@@ -22,7 +23,19 @@ export function isLocalMode() {
   return !!(cap && typeof cap.isNativePlatform === "function" && cap.isNativePlatform());
 }
 
-function parseAccountId(u) {
+/**
+ * Фильтр портфелей из query: ?account_id=2 (один) или ?account_ids=1,2
+ * (мультивыбор — вкладка «Инструменты»). null — все портфели.
+ */
+function parseAccountIds(u) {
+  const list = u.searchParams.get("account_ids");
+  if (list !== null && list.trim() !== "") {
+    const ids = list
+      .split(",")
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n));
+    if (ids.length) return ids;
+  }
   const raw = u.searchParams.get("account_id");
   if (raw === null || raw === "") return null;
   const n = Number(raw);
@@ -114,6 +127,104 @@ async function patchAccount(id, body) {
   if (body.iis_type !== null && body.iis_type !== undefined) acc.iis_type = body.iis_type;
   await db.put("accounts", acc);
   return { id: acc.id, name: acc.name, account_type: acc.account_type };
+}
+
+/** Список удалённых портфелей (их пропускает синхронизация). */
+async function listHiddenAccounts() {
+  const rows = await db.getMeta("hidden_accounts", []);
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .map((h) =>
+      typeof h === "object" && h
+        ? { account_id: String(h.account_id ?? ""), name: h.name || "", hidden_at: h.hidden_at || null }
+        : { account_id: String(h), name: "", hidden_at: null }
+    )
+    .filter((h) => h.account_id);
+}
+
+/**
+ * Удаляет портфель и все его данные: позиции, операции, снапшоты,
+ * предположения и осиротевшие инструменты с их выплатами. Сам портфель
+ * запоминается в hidden_accounts, чтобы синхронизация его не вернула.
+ */
+async function deleteAccount(id) {
+  const acc = await db.getOne("accounts", id);
+  if (!acc) throw new Error("404: account not found");
+
+  const counts = { positions: 0, trades: 0, snapshots: 0, instruments: 0 };
+  const positions = await db.getByIndex("positions", "account_id", id);
+  for (const p of positions) {
+    await db.del("positions", p.id);
+    counts.positions += 1;
+  }
+  const trades = await db.getByIndex("trades", "account_id", id);
+  for (const t of trades) {
+    await db.del("trades", t.id);
+    counts.trades += 1;
+  }
+  const snaps = await db.getByIndex("portfolio_snapshots", "account_id", id);
+  for (const s of snaps) {
+    await db.del("portfolio_snapshots", s.id);
+    counts.snapshots += 1;
+  }
+  const assumptions = await db.getAll("forecast_assumptions");
+  for (const a of assumptions) {
+    if (a.account_id === null || a.account_id === undefined) continue;
+    if (Number(a.account_id) === Number(id)) await db.del("forecast_assumptions", a.id);
+  }
+  await db.del("accounts", id);
+
+  // Чистим инструменты, на которые больше не ссылается ни одна позиция/операция.
+  const usedInstrumentIds = new Set();
+  for (const p of await db.getAll("positions")) usedInstrumentIds.add(Number(p.instrument_id));
+  for (const t of await db.getAll("trades")) {
+    if (t.instrument_id !== null && t.instrument_id !== undefined) {
+      usedInstrumentIds.add(Number(t.instrument_id));
+    }
+  }
+  for (const inst of await db.getAll("instruments")) {
+    if (usedInstrumentIds.has(Number(inst.id))) continue;
+    for (const c of await db.getByIndex("bond_coupons", "instrument_id", inst.id)) {
+      await db.del("bond_coupons", c.id);
+    }
+    for (const d of await db.getByIndex("dividends", "instrument_id", inst.id)) {
+      await db.del("dividends", d.id);
+    }
+    await db.del("instruments", inst.id);
+    counts.instruments += 1;
+  }
+
+  const accountKey = acc.account_id === null || acc.account_id === undefined ? null : String(acc.account_id);
+  if (accountKey) {
+    const hidden = await listHiddenAccounts();
+    if (!hidden.some((h) => h.account_id === accountKey)) {
+      hidden.push({
+        account_id: accountKey,
+        name: acc.name || "",
+        hidden_at: new Date().toISOString(),
+      });
+      await db.setMeta("hidden_accounts", hidden);
+    }
+  }
+
+  return {
+    deleted: true,
+    id: acc.id,
+    account_id: accountKey,
+    removed: counts,
+  };
+}
+
+/** Возвращает удалённый портфель в синхронизацию (данные загрузятся заново). */
+async function restoreHiddenAccount(body) {
+  const accountKey = body && body.account_id !== undefined && body.account_id !== null
+    ? String(body.account_id)
+    : "";
+  if (!accountKey) throw new Error("422: account_id required");
+  const hidden = await listHiddenAccounts();
+  const next = hidden.filter((h) => h.account_id !== accountKey);
+  await db.setMeta("hidden_accounts", next);
+  return { restored: hidden.length !== next.length, hidden_accounts: next };
 }
 
 async function getMoneyFundRate() {
@@ -239,6 +350,18 @@ export async function importBackup(backup) {
   }
   const meta = data.meta && typeof data.meta === "object" ? data.meta : {};
   for (const [k, v] of Object.entries(meta)) await db.setMeta(k, v);
+
+  // Если импортированный бэкап содержит ранее удалённый портфель — снимаем скрытие.
+  const hidden = await listHiddenAccounts();
+  if (hidden.length) {
+    const importedKeys = new Set(
+      (Array.isArray(data.accounts) ? data.accounts : []).map((a) => String(a.account_id ?? ""))
+    );
+    await db.setMeta(
+      "hidden_accounts",
+      hidden.filter((h) => !importedKeys.has(h.account_id))
+    );
+  }
   return { imported: true, tables };
 }
 
@@ -260,34 +383,37 @@ export async function localApiRequest(path, options = {}) {
 
   if (p === "/api/analytics/forward-yield" && method === "GET") {
     const store = await loadStore();
-    return computeForwardYield(store, parseAccountId(u));
+    return computeForwardYield(store, parseAccountIds(u));
   }
   if (p === "/api/analytics/xirr" && method === "GET") {
     const store = await loadStore();
-    return computePortfolioXirr(store, parseAccountId(u));
+    return computePortfolioXirr(store, parseAccountIds(u));
   }
   if (p === "/api/analytics/instruments" && method === "GET") {
     const store = await loadStore();
-    return listInstrumentsDetailed(store, parseAccountId(u));
+    const group = u.searchParams.get("group");
+    const grouped = group === "1" || group === "true";
+    const fn = grouped ? listInstrumentsGrouped : listInstrumentsDetailed;
+    return fn(store, parseAccountIds(u));
   }
   if (p === "/api/analytics/calendar" && method === "GET") {
     const store = await loadStore();
     const months = Number(u.searchParams.get("months") || 12) || 12;
-    return computePaymentCalendar(store, parseAccountId(u), months);
+    return computePaymentCalendar(store, parseAccountIds(u), months);
   }
   if (p === "/api/analytics/portfolio-history" && method === "GET") {
     const store = await loadStore();
     const days = Number(u.searchParams.get("days") || 90) || 90;
-    return computePortfolioHistory(store, parseAccountId(u), days);
+    return computePortfolioHistory(store, parseAccountIds(u), days);
   }
   if (p === "/api/analytics/contribution-stats" && method === "GET") {
     const store = await loadStore();
-    return computeContributionStats(store, parseAccountId(u));
+    return computeContributionStats(store, parseAccountIds(u));
   }
   if (p === "/api/analytics/project-capital" && method === "POST") {
     const store = await loadStore();
     return projectCapital(store, {
-      accountId: body?.account_id ?? null,
+      accountId: body?.account_ids ?? body?.account_id ?? null,
       annualRatePct: body?.annual_rate_pct ?? null,
       years: body?.years ?? 10,
       monthlyContribution: body?.monthly_contribution ?? null,
@@ -296,8 +422,13 @@ export async function localApiRequest(path, options = {}) {
 
   // --- счета ---
   if (p === "/api/accounts" && method === "GET") return listAccounts();
+  if (p === "/api/accounts/hidden" && method === "GET") return listHiddenAccounts();
+  if (p === "/api/accounts/hidden/restore" && method === "POST") {
+    return restoreHiddenAccount(body || {});
+  }
   const accMatch = /^\/api\/accounts\/(\d+)$/.exec(p);
   if (accMatch && method === "PATCH") return patchAccount(Number(accMatch[1]), body || {});
+  if (accMatch && method === "DELETE") return deleteAccount(Number(accMatch[1]));
 
   // --- предположения ---
   if (p === "/api/assumptions/money-fund") {

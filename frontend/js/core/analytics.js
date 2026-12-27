@@ -25,9 +25,15 @@ export function isMoneyFund(inst) {
   return false;
 }
 
+/**
+ * Фильтр по портфелям: null/undefined — все, число — один портфель,
+ * массив чисел — выбранные портфели (мультивыбор во вкладке «Инструменты»).
+ */
 function isSameAccount(rowAccountId, accountId) {
   if (accountId === null || accountId === undefined) return true;
-  return Number(rowAccountId) === Number(accountId);
+  const rowId = Number(rowAccountId);
+  if (Array.isArray(accountId)) return accountId.some((id) => Number(id) === rowId);
+  return rowId === Number(accountId);
 }
 
 /** INNER JOIN positions × instruments (как _positions_with_instruments). */
@@ -495,9 +501,9 @@ export function projectCapital(
 //  ДЕТАЛЬНАЯ СВОДКА ПО ИНСТРУМЕНТАМ
 // ============================================================
 
-export function listInstrumentsDetailed(store, accountId = null, today = todayStr()) {
+/** Общий контекст для сводки по инструментам (выплаты, операции, ставка фонда). */
+function buildInstrumentContext(store, accountId, today) {
   const end = addDays(today, 365);
-
   const rows = positionsWithInstruments(store, accountId);
 
   let totalValue = 0;
@@ -550,7 +556,107 @@ export function listInstrumentsDetailed(store, accountId = null, today = todaySt
     }
   }
 
-  const mfRate = moneyFundRate(store);
+  return {
+    today,
+    end,
+    rows,
+    totalValue,
+    instIds,
+    keyOf,
+    receivedByKey,
+    tradeCfs,
+    futureCoupons,
+    futureDivs,
+    pastYearDivs,
+    mfRate: moneyFundRate(store),
+  };
+}
+
+/** Расчёт по одной позиции (счёт × инструмент) без XIRR — он считается по набору потоков. */
+function computeInstrumentPosition(ctx, pos, inst) {
+  const qty = pos.quantity;
+  const avg = pos.avg_price;
+  const currentPrice = pos.current_price || 0;
+  const currentValue =
+    pos.current_value !== null && pos.current_value !== undefined
+      ? pos.current_value
+      : qty * currentPrice;
+  const invested = qty * avg;
+  const unrealizedPnl = currentValue - invested;
+  const unrealizedPnlPct = invested > 0 ? (unrealizedPnl / invested) * 100 : 0;
+
+  const isMf = isMoneyFund(inst);
+  const receivedIncome = ctx.receivedByKey.get(ctx.keyOf(pos.account_id, inst.id)) || 0;
+  let forwardDeclared = 0;
+  let forwardForecast = 0;
+
+  if (inst.type === "bond") {
+    forwardDeclared = (ctx.futureCoupons.get(inst.id) || []).reduce(
+      (acc, c) => acc + c.amount_per_bond * qty,
+      0
+    );
+  } else if ((inst.type === "stock" || inst.type === "etf") && !isMf) {
+    const divs = ctx.futureDivs.get(inst.id) || [];
+    if (divs.length) {
+      forwardDeclared = divs.reduce((acc, d) => acc + d.amount_per_share * qty, 0);
+    } else {
+      forwardForecast = (ctx.pastYearDivs.get(inst.id) || []).reduce(
+        (acc, d) => acc + d.amount_per_share * qty,
+        0
+      );
+    }
+  } else if (isMf) {
+    forwardForecast = (currentValue * ctx.mfRate) / 100;
+  }
+
+  const forwardTotal = forwardDeclared + forwardForecast;
+  const forwardYieldPct = currentValue > 0 ? (forwardTotal / currentValue) * 100 : 0;
+
+  const totalPnl = unrealizedPnl + receivedIncome;
+  const totalPnlPct = invested > 0 ? (totalPnl / invested) * 100 : 0;
+  const weightPct = ctx.totalValue > 0 ? (currentValue / ctx.totalValue) * 100 : 0;
+
+  const tradeCfs = [...(ctx.tradeCfs.get(ctx.keyOf(pos.account_id, inst.id)) || [])];
+
+  return {
+    qty,
+    avg,
+    currentPrice,
+    currentValue,
+    invested,
+    unrealizedPnl,
+    unrealizedPnlPct,
+    isMf,
+    receivedIncome,
+    forwardDeclared,
+    forwardForecast,
+    forwardTotal,
+    forwardYieldPct,
+    totalPnl,
+    totalPnlPct,
+    weightPct,
+    tradeCfs,
+  };
+}
+
+/** XIRR и период по потокам (операции + текущая стоимость на сегодня). */
+function xirrFromFlows(tradeCfs, currentValue, today) {
+  const cfs = [...tradeCfs];
+  if (currentValue > 0) cfs.push({ date: today, amount: currentValue });
+  const rate = xirr(cfs);
+  const xirrPct = rate !== null ? q(rate * 100, 2) : null;
+
+  let xirrPeriodDays = 0;
+  if (cfs.length) {
+    const dates = cfs.map((c) => c.date).sort();
+    xirrPeriodDays = diffDays(dates[0], dates[dates.length - 1]);
+  }
+  return { xirrPct, xirrPeriodDays };
+}
+
+export function listInstrumentsDetailed(store, accountId = null, today = todayStr()) {
+  const ctx = buildInstrumentContext(store, accountId, today);
+  const rows = ctx.rows;
 
   const instruments = [];
   let totalInvested = 0;
@@ -561,85 +667,193 @@ export function listInstrumentsDetailed(store, accountId = null, today = todaySt
   for (const { pos, inst } of rows) {
     if (pos.quantity <= 0) continue;
 
-    const qty = pos.quantity;
-    const avg = pos.avg_price;
-    const currentPrice = pos.current_price || 0;
-    const currentValue =
-      pos.current_value !== null && pos.current_value !== undefined
-        ? pos.current_value
-        : qty * currentPrice;
-    const invested = qty * avg;
-    const unrealizedPnl = currentValue - invested;
-    const unrealizedPnlPct = invested > 0 ? (unrealizedPnl / invested) * 100 : 0;
+    const r = computeInstrumentPosition(ctx, pos, inst);
+    const { xirrPct, xirrPeriodDays } = xirrFromFlows(r.tradeCfs, r.currentValue, today);
 
-    const isMf = isMoneyFund(inst);
-    const receivedIncome = receivedByKey.get(keyOf(pos.account_id, inst.id)) || 0;
-    let forwardDeclared = 0;
-    let forwardForecast = 0;
-
-    if (inst.type === "bond") {
-      forwardDeclared = (futureCoupons.get(inst.id) || []).reduce(
-        (acc, c) => acc + c.amount_per_bond * qty,
-        0
-      );
-    } else if ((inst.type === "stock" || inst.type === "etf") && !isMf) {
-      const divs = futureDivs.get(inst.id) || [];
-      if (divs.length) {
-        forwardDeclared = divs.reduce((acc, d) => acc + d.amount_per_share * qty, 0);
-      } else {
-        forwardForecast = (pastYearDivs.get(inst.id) || []).reduce(
-          (acc, d) => acc + d.amount_per_share * qty,
-          0
-        );
-      }
-    } else if (isMf) {
-      forwardForecast = (currentValue * mfRate) / 100;
-    }
-
-    const forwardTotal = forwardDeclared + forwardForecast;
-    const forwardYieldPct = currentValue > 0 ? (forwardTotal / currentValue) * 100 : 0;
-
-    const totalPnl = unrealizedPnl + receivedIncome;
-    const totalPnlPct = invested > 0 ? (totalPnl / invested) * 100 : 0;
-    const weightPct = totalValue > 0 ? (currentValue / totalValue) * 100 : 0;
-
-    const cfs = [...(tradeCfs.get(keyOf(pos.account_id, inst.id)) || [])];
-    if (currentValue > 0) cfs.push({ date: today, amount: currentValue });
-    const rate = xirr(cfs);
-    const xirrPct = rate !== null ? q(rate * 100, 2) : null;
-
-    let xirrPeriodDays = 0;
-    if (cfs.length) {
-      const dates = cfs.map((c) => c.date).sort();
-      xirrPeriodDays = diffDays(dates[0], dates[dates.length - 1]);
-    }
-
-    totalInvested += invested;
-    totalUnrealized += unrealizedPnl;
-    totalReceived += receivedIncome;
-    totalForward += forwardTotal;
+    totalInvested += r.invested;
+    totalUnrealized += r.unrealizedPnl;
+    totalReceived += r.receivedIncome;
+    totalForward += r.forwardTotal;
 
     instruments.push({
       account_id: pos.account_id,
       ticker: inst.ticker,
       name: inst.name,
       type: inst.type,
-      is_money_fund: isMf,
+      is_money_fund: r.isMf,
       currency: pos.currency,
       face_value:
         inst.face_value === null || inst.face_value === undefined ? null : q(inst.face_value, 2),
       maturity_date: inst.maturity_date || null,
+      quantity: q(r.qty, 6),
+      avg_price: q(r.avg, 6),
+      current_price: q(r.currentPrice, 6),
+      current_value: q(r.currentValue, 2),
+      invested: q(r.invested, 2),
+      weight_pct: q(r.weightPct, 2),
+      unrealized_pnl: q(r.unrealizedPnl, 2),
+      unrealized_pnl_pct: q(r.unrealizedPnlPct, 2),
+      received_income: q(r.receivedIncome, 2),
+      forward_income_declared: q(r.forwardDeclared, 2),
+      forward_income_forecast: q(r.forwardForecast, 2),
+      forward_income_total: q(r.forwardTotal, 2),
+      forward_yield_pct: q(r.forwardYieldPct, 2),
+      total_pnl: q(r.totalPnl, 2),
+      total_pnl_pct: q(r.totalPnlPct, 2),
+      xirr_pct: xirrPct,
+      xirr_period_days: xirrPeriodDays,
+    });
+  }
+
+  instruments.sort((a, b) => Number(b.current_value) - Number(a.current_value));
+
+  const cf = cashFlowSummary(store, accountId);
+  const totalPnlNet = ctx.totalValue - cf.net_invested;
+
+  return {
+    total_value: q(ctx.totalValue, 2),
+    total_invested: q(totalInvested, 2),
+    total_unrealized_pnl: q(totalUnrealized, 2),
+    total_received_income: q(totalReceived, 2),
+    total_forward_income: q(totalForward, 2),
+    total_pnl: q(totalUnrealized + totalReceived, 2),
+    total_deposits: q(cf.total_deposits, 2),
+    total_withdrawals: q(cf.total_withdrawals, 2),
+    net_invested: q(cf.net_invested, 2),
+    total_pnl_net: q(totalPnlNet, 2),
+    count: instruments.length,
+    instruments,
+  };
+}
+
+/**
+ * То же, что listInstrumentsDetailed, но одинаковые инструменты из разных
+ * портфелей объединяются в одну строку: количества, стоимости и доходы
+ * суммируются, XIRR считается по общим потокам всех портфелей, а разбивка
+ * по портфелям остаётся в поле accounts.
+ */
+export function listInstrumentsGrouped(store, accountId = null, today = todayStr()) {
+  const ctx = buildInstrumentContext(store, accountId, today);
+  const groups = new Map();
+  let totalInvested = 0;
+  let totalUnrealized = 0;
+  let totalReceived = 0;
+  let totalForward = 0;
+
+  for (const { pos, inst } of ctx.rows) {
+    if (pos.quantity <= 0) continue;
+
+    const r = computeInstrumentPosition(ctx, pos, inst);
+
+    totalInvested += r.invested;
+    totalUnrealized += r.unrealizedPnl;
+    totalReceived += r.receivedIncome;
+    totalForward += r.forwardTotal;
+
+    // Один и тот же инструмент в разных портфелях — одна группа.
+    // Ключ — тикер (+ тип на случай совпадения тикеров у разных классов бумаг);
+    // FIGI запасной: у старых/импортированных данных он может отличаться.
+    const key = inst.ticker
+      ? `${inst.ticker}|${inst.type}`
+      : inst.figi || `id:${inst.id}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = {
+        inst,
+        isMf: r.isMf,
+        currency: pos.currency || "RUB",
+        quantity: 0,
+        currentValue: 0,
+        invested: 0,
+        currentPrice: 0,
+        unrealizedPnl: 0,
+        receivedIncome: 0,
+        forwardDeclared: 0,
+        forwardForecast: 0,
+        tradeCfs: [],
+        accounts: [],
+      };
+      groups.set(key, g);
+    }
+
+    g.quantity += r.qty;
+    g.currentValue += r.currentValue;
+    g.invested += r.invested;
+    g.unrealizedPnl += r.unrealizedPnl;
+    g.receivedIncome += r.receivedIncome;
+    g.forwardDeclared += r.forwardDeclared;
+    g.forwardForecast += r.forwardForecast;
+    if (!g.currentPrice && r.currentPrice) g.currentPrice = r.currentPrice;
+    // Если дубликат инструмента (старый бэкап) беднее по справочнику — дополняем.
+    if (inst.face_value && !g.inst.face_value) g.inst = { ...g.inst, face_value: inst.face_value };
+    if (inst.maturity_date && !g.inst.maturity_date) {
+      g.inst = { ...g.inst, maturity_date: inst.maturity_date };
+    }
+    if ((!g.inst.name || g.inst.name === g.inst.ticker) && inst.name && inst.name !== inst.ticker) {
+      g.inst = { ...g.inst, name: inst.name };
+    }
+    g.tradeCfs.push(...r.tradeCfs);
+
+    const { xirrPct, xirrPeriodDays } = xirrFromFlows(r.tradeCfs, r.currentValue, today);
+    g.accounts.push({
+      account_id: pos.account_id,
+      quantity: q(r.qty, 6),
+      avg_price: q(r.avg, 6),
+      current_price: q(r.currentPrice, 6),
+      current_value: q(r.currentValue, 2),
+      invested: q(r.invested, 2),
+      weight_pct: q(r.weightPct, 2),
+      unrealized_pnl: q(r.unrealizedPnl, 2),
+      unrealized_pnl_pct: q(r.unrealizedPnlPct, 2),
+      received_income: q(r.receivedIncome, 2),
+      forward_income_declared: q(r.forwardDeclared, 2),
+      forward_income_forecast: q(r.forwardForecast, 2),
+      forward_income_total: q(r.forwardTotal, 2),
+      forward_yield_pct: q(r.forwardYieldPct, 2),
+      xirr_pct: xirrPct,
+      xirr_period_days: xirrPeriodDays,
+    });
+  }
+
+  const instruments = [];
+  for (const g of groups.values()) {
+    const inst = g.inst;
+    const qty = g.quantity;
+    const currentValue = g.currentValue;
+    const invested = g.invested;
+    const unrealizedPnl = g.unrealizedPnl;
+    const unrealizedPnlPct = invested > 0 ? (unrealizedPnl / invested) * 100 : 0;
+    const avgPrice = qty > 0 ? invested / qty : 0;
+    const forwardTotal = g.forwardDeclared + g.forwardForecast;
+    const forwardYieldPct = currentValue > 0 ? (forwardTotal / currentValue) * 100 : 0;
+    const totalPnl = unrealizedPnl + g.receivedIncome;
+    const totalPnlPct = invested > 0 ? (totalPnl / invested) * 100 : 0;
+    const weightPct = ctx.totalValue > 0 ? (currentValue / ctx.totalValue) * 100 : 0;
+    const { xirrPct, xirrPeriodDays } = xirrFromFlows(g.tradeCfs, currentValue, today);
+
+    instruments.push({
+      account_id: g.accounts.length === 1 ? g.accounts[0].account_id : null,
+      account_ids: g.accounts.map((a) => a.account_id),
+      accounts: g.accounts,
+      ticker: inst.ticker,
+      name: inst.name,
+      type: inst.type,
+      is_money_fund: g.isMf,
+      currency: g.currency,
+      face_value:
+        inst.face_value === null || inst.face_value === undefined ? null : q(inst.face_value, 2),
+      maturity_date: inst.maturity_date || null,
       quantity: q(qty, 6),
-      avg_price: q(avg, 6),
-      current_price: q(currentPrice, 6),
+      avg_price: q(avgPrice, 6),
+      current_price: q(g.currentPrice, 6),
       current_value: q(currentValue, 2),
       invested: q(invested, 2),
       weight_pct: q(weightPct, 2),
       unrealized_pnl: q(unrealizedPnl, 2),
       unrealized_pnl_pct: q(unrealizedPnlPct, 2),
-      received_income: q(receivedIncome, 2),
-      forward_income_declared: q(forwardDeclared, 2),
-      forward_income_forecast: q(forwardForecast, 2),
+      received_income: q(g.receivedIncome, 2),
+      forward_income_declared: q(g.forwardDeclared, 2),
+      forward_income_forecast: q(g.forwardForecast, 2),
       forward_income_total: q(forwardTotal, 2),
       forward_yield_pct: q(forwardYieldPct, 2),
       total_pnl: q(totalPnl, 2),
@@ -652,10 +866,10 @@ export function listInstrumentsDetailed(store, accountId = null, today = todaySt
   instruments.sort((a, b) => Number(b.current_value) - Number(a.current_value));
 
   const cf = cashFlowSummary(store, accountId);
-  const totalPnlNet = totalValue - cf.net_invested;
+  const totalPnlNet = ctx.totalValue - cf.net_invested;
 
   return {
-    total_value: q(totalValue, 2),
+    total_value: q(ctx.totalValue, 2),
     total_invested: q(totalInvested, 2),
     total_unrealized_pnl: q(totalUnrealized, 2),
     total_received_income: q(totalReceived, 2),
@@ -684,7 +898,9 @@ export function computePortfolioHistory(store, accountId = null, days = 90, toda
     );
 
   const series = [];
-  if (accountId !== null && accountId !== undefined) {
+  // Один портфель (число) — как есть; «все» или несколько (массив) — суммируем по датам.
+  const singleAccount = accountId !== null && accountId !== undefined && !Array.isArray(accountId);
+  if (singleAccount) {
     for (const s of snapshots) {
       series.push({
         date: s.snapshot_date,

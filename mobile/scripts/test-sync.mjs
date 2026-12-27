@@ -5,6 +5,7 @@
 
 import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 // localStorage-полифилл для tokenStore (режим браузера)
 const mem = new Map();
@@ -16,6 +17,8 @@ globalThis.localStorage = {
 
 const { localApiRequest } = await import("../../frontend/js/core/local-api.js");
 const { setToken } = await import("../../frontend/js/core/tokenStore.js");
+const { createStore } = await import("../../frontend/js/core/store.js");
+const { listInstrumentsGrouped } = await import("../../frontend/js/core/analytics.js");
 
 // ---------- Моки API Т-Инвестиций ----------
 
@@ -259,6 +262,115 @@ assert.equal(imported.imported, true);
 const summary2 = await localApiRequest("/api/analytics/summary");
 assert.equal(summary2.total_value, "8012.50");
 
+// ---------- Удаление портфеля, скрытие от синхронизации и возврат ----------
+
+const accBeforeDelete = await localApiRequest("/api/accounts");
+assert.equal(accBeforeDelete.length, 1);
+const deleted = await localApiRequest("/api/accounts/1", { method: "DELETE" });
+assert.equal(deleted.deleted, true);
+assert.equal(deleted.account_id, "ACC-1");
+assert.deepEqual(deleted.removed, { positions: 2, trades: 3, snapshots: 1, instruments: 2 });
+
+assert.equal((await localApiRequest("/api/accounts")).length, 0);
+assert.equal((await localApiRequest("/api/positions")).length, 0);
+assert.equal((await localApiRequest("/api/analytics/instruments")).count, 0);
+const hidden1 = await localApiRequest("/api/accounts/hidden");
+assert.equal(hidden1.length, 1);
+assert.equal(hidden1[0].account_id, "ACC-1");
+
+// Синхронизация не возвращает удалённый портфель
+const resHidden = await localApiRequest("/api/sync-all", { method: "POST" });
+assert.equal(resHidden.portfolios_error, undefined);
+assert.equal(resHidden.portfolios.accounts, 0, "удалённый портфель пропущен");
+assert.equal((await localApiRequest("/api/accounts")).length, 0);
+
+// «Вернуть в синхронизацию» — портфель загружается заново
+const restored = await localApiRequest("/api/accounts/hidden/restore", {
+  method: "POST",
+  body: JSON.stringify({ account_id: "ACC-1" }),
+});
+assert.equal(restored.restored, true);
+assert.equal((await localApiRequest("/api/accounts/hidden")).length, 0);
+const resAgain = await localApiRequest("/api/sync-all", { method: "POST" });
+assert.equal(resAgain.portfolios_error, undefined);
+assert.equal(resAgain.portfolios.accounts, 1);
+assert.equal(resAgain.portfolios.positions, 2);
+const summary3 = await localApiRequest("/api/analytics/summary");
+assert.equal(summary3.total_value, "8012.50");
+
+// ---------- Мультивыбор портфелей и группировка одинаковых инструментов ----------
+
+const sample = JSON.parse(
+  await readFile(new URL("../testdata/export-sample.json", import.meta.url), "utf8")
+);
+await localApiRequest("/api/import", { method: "POST", body: JSON.stringify({ data: sample.data }) });
+
+const grouped = await localApiRequest("/api/analytics/instruments?group=1");
+assert.equal(grouped.count, 4, "SBER и ОФЗ объединены между портфелями");
+const sberAll = grouped.instruments.find((i) => i.ticker === "SBER");
+assert.equal(Number(sberAll.quantity), 150, "100 + 50 акций SBER");
+assert.equal(sberAll.accounts.length, 2);
+assert.deepEqual(sberAll.account_ids.slice().sort((a, b) => a - b), [1, 2]);
+assert.equal(sberAll.account_id, null, "у объединённой строки нет одного портфеля");
+const weightSum = grouped.instruments.reduce((sum, i) => sum + Number(i.weight_pct), 0);
+assert.ok(Math.abs(weightSum - 100) < 0.05, "веса в сумме ~100%, получено " + weightSum);
+
+// Один выбранный портфель — только его строки, с account_id
+const oneAcc = await localApiRequest("/api/analytics/instruments?group=1&account_ids=2");
+assert.equal(oneAcc.count, 3);
+const sberAcc2 = oneAcc.instruments.find((i) => i.ticker === "SBER");
+assert.equal(Number(sberAcc2.quantity), 50);
+assert.equal(sberAcc2.accounts.length, 1);
+assert.equal(sberAcc2.account_id, 2);
+
+// Несколько портфелей: group=1 группирует, без group — строки по портфелям
+const twoAccGrouped = await localApiRequest("/api/analytics/instruments?group=1&account_ids=1,2");
+assert.equal(twoAccGrouped.count, 4);
+const twoAccRaw = await localApiRequest("/api/analytics/instruments?account_ids=1,2");
+assert.equal(twoAccRaw.count, 6, "без group=1 — по строке на портфель");
+const calTwo = await localApiRequest("/api/analytics/calendar?months=12&account_ids=1,2");
+assert.ok(calTwo.items.length > 0, "календарь по нескольким портфелям");
+const histTwo = await localApiRequest("/api/analytics/portfolio-history?days=90&account_ids=1,2");
+const histDates = histTwo.series.map((s) => s.date);
+assert.equal(new Set(histDates).size, histDates.length, "история без дублей дат");
+
+// Один тикер с разными FIGI (старый бэкап + синхронизация) — всё равно одна строка
+const dupStore = createStore({
+  today: "2026-01-15",
+  accounts: [
+    { id: 1, name: "A", account_type: "regular", is_active: true },
+    { id: 2, name: "B", account_type: "iis", is_active: true },
+  ],
+  instruments: [
+    { id: 1, figi: "FIGI-ONE", ticker: "SBER", name: "Сбербанк", type: "stock" },
+    { id: 2, figi: "FIGI-TWO", ticker: "SBER", name: "Сбербанк", type: "stock" },
+  ],
+  positions: [
+    { id: 1, account_id: 1, instrument_id: 1, quantity: 10, avg_price: 150, current_price: 200, current_value: 2000 },
+    { id: 2, account_id: 2, instrument_id: 2, quantity: 5, avg_price: 150, current_price: 200, current_value: 1000 },
+  ],
+});
+const dupGrouped = listInstrumentsGrouped(dupStore, null, "2026-01-15");
+assert.equal(dupGrouped.count, 1, "группировка по тикеру, а не только по FIGI");
+assert.equal(Number(dupGrouped.instruments[0].quantity), 15);
+assert.equal(dupGrouped.instruments[0].accounts.length, 2);
+assert.equal(dupGrouped.total_value, "3000.00");
+
+// Удаление портфеля из бэкапа чистит осиротевшие инструменты (LQDT был только в нём)
+const delSample = await localApiRequest("/api/accounts/1", { method: "DELETE" });
+assert.equal(delSample.account_id, "ACC-REGULAR");
+assert.equal(delSample.removed.positions, 3);
+assert.equal(delSample.removed.instruments, 1, "LQDT удалён вместе с портфелем");
+const leftPositions = await localApiRequest("/api/positions");
+assert.ok(!leftPositions.some((p) => p.ticker === "LQDT"));
+assert.equal((await localApiRequest("/api/analytics/instruments?group=1")).count, 3);
+assert.equal((await localApiRequest("/api/accounts/hidden"))[0].account_id, "ACC-REGULAR");
+await localApiRequest("/api/accounts/hidden/restore", {
+  method: "POST",
+  body: JSON.stringify({ account_id: "ACC-REGULAR" }),
+});
+assert.equal((await localApiRequest("/api/accounts/hidden")).length, 0);
+
 // Без токена — понятная ошибка
 await setToken("");
 await assert.rejects(
@@ -266,4 +378,4 @@ await assert.rejects(
   /Токен Т-Инвестиций не задан/
 );
 
-console.log("[test-sync] OK: синхронизация, аналитика, правки, бэкап — всё работает");
+console.log("[test-sync] OK: синхронизация, аналитика, портфели, группировка, бэкап — всё работает");

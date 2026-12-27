@@ -200,7 +200,17 @@ export async function syncPortfolios() {
 
   const apiAccounts = await client.getAccounts();
 
+  // Удалённые пользователем портфели не возвращаем (пока их не «вернут»
+  // в настройках) — см. deleteAccount в local-api.js.
+  const hiddenRaw = await db.getMeta("hidden_accounts", []);
+  const hidden = new Set(
+    (Array.isArray(hiddenRaw) ? hiddenRaw : [])
+      .map((h) => String(typeof h === "object" && h ? h.account_id ?? "" : h))
+      .filter(Boolean)
+  );
+
   for (const apiAcc of apiAccounts) {
+    if (hidden.has(String(apiAcc.id))) continue;
     const acc = await upsertAccount(apiAcc);
     stats.accounts += 1;
 

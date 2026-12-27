@@ -21,6 +21,9 @@
 
 * { box-sizing: border-box; }
 
+/* hidden должен побеждать display:flex у .toolbar и т.п. */
+[hidden] { display: none !important; }
+
 body {
   margin: 0;
   background: var(--bg);
@@ -67,6 +70,22 @@ button.primary {
   color: #0b1220;
   border-color: transparent;
   font-weight: 600;
+}
+
+button.danger {
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+}
+
+button.danger:hover { background: rgba(239, 68, 68, 0.16); }
+
+.confirm-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.08);
+  line-height: 1.45;
 }
 
 .tabs {
@@ -143,6 +162,33 @@ main { padding: 16px; max-width: 1100px; margin: 0 auto; }
   margin-bottom: 12px;
   flex-wrap: wrap;
 }
+
+/* Чипы выбора портфелей (мультивыбор во вкладке «Инструменты») */
+.inst-accounts-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.chip {
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  line-height: 1.2;
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.chip.active {
+  background: var(--accent);
+  color: #0b1220;
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.inst-search { flex: 1 1 190px; min-width: 150px; }
+.inst-search input { width: 100%; }
 
 label { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); gap: 4px; }
 
@@ -502,8 +548,8 @@ input, select {
   .tabs button {
     flex: 1 1 0;
     min-width: 0;
-    padding: 10px 2px;
-    font-size: 12px;
+    padding: 10px 1px;
+    font-size: 11px;
     border-radius: 8px;
     text-align: center;
     white-space: nowrap;
@@ -598,33 +644,101 @@ input, select {
   background: var(--accent);
 }
 
-/* ---------- Состав портфеля (полоса весов) ---------- */
+/* ---------- Состав портфеля (кольцевая диаграмма весов) ---------- */
 
-.weights { margin-bottom: 12px; }
-
-.weights-title { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
-
-.weights-bar {
-  display: flex;
-  height: 12px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--panel-2);
+.weights {
+  margin-bottom: 12px;
+  background: var(--panel);
   border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
 }
 
-.weights-bar > span { display: block; height: 100%; }
+.weights-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.weights-title { font-size: 13px; color: var(--muted); }
+
+.weights-threshold {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.weights-threshold select { padding: 4px 6px; font-size: 13px; }
+
+.weights-body {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.donut-wrap { flex: 0 0 auto; width: 168px; max-width: 46%; }
+.donut { display: block; width: 100%; height: auto; }
+.donut-seg { cursor: pointer; transition: opacity 0.15s; }
+.donut-seg:hover { opacity: 0.82; }
+.donut-total { fill: var(--text); font-size: 13px; font-weight: 700; }
+.donut-sub { fill: var(--muted); font-size: 7.5px; }
+
+.weights-side { flex: 1 1 auto; min-width: 0; }
 
 .weights-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
-  margin-top: 8px;
   font-size: 12px;
   color: var(--muted);
 }
 
-.weights-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.weights-legend span,
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+button.legend-item {
+  background: transparent;
+  border: none;
+  padding: 2px 0;
+  min-height: 0;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+button.legend-item:hover { background: transparent; color: var(--text); }
+
+.legend-item.other { color: var(--muted); }
+
+.weights-insights { margin-top: 8px; line-height: 1.4; }
+
+.weights-other { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.weights-other summary { cursor: pointer; color: var(--accent); }
+.weights-other-list { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+
+button.other-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  padding: 5px 0;
+  min-height: 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+}
+
+button.other-item:hover { background: transparent; color: var(--text); }
 
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
 
@@ -676,4 +790,12 @@ input, select {
   .inst-cell { min-width: 0; max-width: none; }
   .inst-head { flex-direction: column; }
   .inst-price { text-align: left; }
+
+  /* Чипы портфелей и кольцевая диаграмма на узком экране */
+  button.chip { min-height: 34px; padding: 6px 12px; }
+  .inst-search { flex: 1 1 100%; }
+  .weights { padding: 12px; }
+  .weights-threshold select { min-height: 36px; padding: 4px 8px; font-size: 16px; }
+  .weights-body { flex-direction: column; align-items: stretch; gap: 10px; }
+  .donut-wrap { width: 172px; max-width: 100%; margin: 0 auto; }
 }
