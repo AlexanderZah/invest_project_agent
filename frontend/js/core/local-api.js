@@ -1,6 +1,6 @@
-// Локальная реализация API «ДивКэш» поверх IndexedDB.
-// Повторяет контракты backend/app/main.py: те же пути, параметры и формы ответов,
-// поэтому app.js меняет только транспорт (см. api() в app.js).
+// Локальное API «ДивКэш» поверх IndexedDB: те же пути, параметры и формы ответов,
+// что и у прежнего сервера (бэкап/дамп в формате GET /api/export).
+// app.js работает через этот транспорт в нативном приложении (см. api() в app.js).
 
 import * as db from "./db.js";
 import { createStore } from "./store.js";
@@ -245,7 +245,7 @@ export async function importBackup(backup) {
 // ---------- Роутер ----------
 
 /**
- * Точка входа для app.js: повторяет поведение api() из backend.
+ * Точка входа для app.js: локальный транспорт api().
  * @param {string} path  например "/api/analytics/summary?months=12"
  * @param {{ method?: string, body?: string }} options
  */

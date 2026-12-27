@@ -1,12 +1,12 @@
-// Порт backend/app/analytics.py на JavaScript.
-// Формулы, округления (q) и ключи ответов совпадают с Python-версией 1:1 —
-// это проверяется скриптом mobile/scripts/verify-analytics.mjs на реальном дампе.
+// Вся аналитика «ДивКэш» (единственная реализация — серверной больше нет).
+// Формулы, округления (q) и ключи ответов зафиксированы golden-эталоном
+// в mobile/testdata/export-sample.json; сверяет mobile/scripts/verify-analytics.mjs.
 //
 // Все функции синхронные и работают по in-memory снимку (см. store.js).
 
 import { todayStr, addDays, diffDays } from "./dates.js";
 
-/** Округление как _q() в Python: вернуть строку с фиксированным числом знаков. */
+/** Округление q(): вернуть строку с фиксированным числом знаков после запятой. */
 export function q(value, places = 4) {
   const n = Number(value);
   if (!Number.isFinite(n)) return String(value ?? 0);
@@ -626,6 +626,9 @@ export function listInstrumentsDetailed(store, accountId = null, today = todaySt
       type: inst.type,
       is_money_fund: isMf,
       currency: pos.currency,
+      face_value:
+        inst.face_value === null || inst.face_value === undefined ? null : q(inst.face_value, 2),
+      maturity_date: inst.maturity_date || null,
       quantity: q(qty, 6),
       avg_price: q(avg, 6),
       current_price: q(currentPrice, 6),

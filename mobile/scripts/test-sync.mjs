@@ -23,6 +23,10 @@ const DAY = 86400000;
 const iso = (daysFromNow) => new Date(Date.now() + daysFromNow * DAY).toISOString();
 const money = (units, nano = 0, currency = "rub") => ({ units, nano, currency });
 
+// Дата погашения облигации из мока BondBy (одна и та же в моке и в проверках)
+const BOND_MATURITY_ISO = iso(400);
+const BOND_MATURITY_DATE = BOND_MATURITY_ISO.slice(0, 10);
+
 function mockResponse(payload) {
   return {
     ok: true,
@@ -109,6 +113,28 @@ globalThis.fetch = async (url, options = {}) => {
   if (u.endsWith("OperationsService/GetOperationsByCursor")) {
     return mockResponse({ items: ops, hasNext: false });
   }
+  // Справочник инструментов: в портфеле API отдаёт только тикер, русское
+  // название приходит из GetInstrumentBy, номинал/погашение — из BondBy.
+  if (u.endsWith("InstrumentsService/GetInstrumentBy")) {
+    const { id } = JSON.parse(options.body || "{}");
+    const known = {
+      "FIGI-SBER": { ticker: "SBER", name: "Сбербанк", isin: "RU0009029540", instrumentType: "share" },
+      "FIGI-OFZ": { ticker: "SU26238", name: "ОФЗ 26238", isin: "RU000A101TEST", instrumentType: "bond" },
+    };
+    const info = known[id];
+    return mockResponse({ instrument: info ? { figi: id, ...info } : null });
+  }
+  if (u.endsWith("InstrumentsService/BondBy")) {
+    return mockResponse({
+      instrument: {
+        figi: "FIGI-OFZ",
+        ticker: "SU26238",
+        name: "ОФЗ 26238",
+        nominal: money(1000),
+        maturityDate: BOND_MATURITY_ISO,
+      },
+    });
+  }
   if (u.endsWith("InstrumentsService/GetBondCoupons")) {
     return mockResponse({
       events: [
@@ -176,6 +202,14 @@ assert.equal(bond.forward_income_total, "177.50");
 const sber = inst.instruments.find((i) => i.ticker === "SBER");
 assert.equal(sber.received_income, "25.00");
 assert.equal(sber.forward_income_total, "200.00");
+
+// Справочник: русские названия + номинал/погашение облигации
+assert.equal(sber.name, "Сбербанк", "русское название акции");
+assert.equal(bond.name, "ОФЗ 26238", "русское название облигации");
+assert.equal(bond.face_value, "1000.00", "номинал облигации");
+assert.equal(bond.maturity_date, BOND_MATURITY_DATE, "дата погашения облигации");
+assert.equal(sber.face_value, null, "у акции номинала нет");
+assert.equal(sber.maturity_date, null, "у акции нет даты погашения");
 
 // История: один снапшот за сегодня
 const hist = await localApiRequest("/api/analytics/portfolio-history?days=90");

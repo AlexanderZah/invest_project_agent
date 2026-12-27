@@ -1,8 +1,11 @@
-// Верификация JS-порта аналитики против эталонных расчётов Python.
+// Golden-сверка аналитики «ДивКэш».
 //
-// Берёт JSON в формате GET /api/export (бэкенд или make-fixture.py),
-// прогоняет те же расчёты на JS и сравнивает с секцией reference.
+// Берёт JSON в формате GET /api/export (файл фикстуры или бэкап из приложения),
+// прогоняет расчёты на JS и сравнивает результат с замороженной секцией reference.
 // Допуск для чисел — 0.01 (копейки/проценты), строки и даты — точно.
+//
+// reference — снимок эталонных значений, а не «второй источник истины»: серверной
+// (Python) реализации больше нет. Осознанно обновить эталон: npm run fixture.
 //
 // Использование:
 //   node mobile/scripts/verify-analytics.mjs [path/to/export.json]
@@ -104,11 +107,11 @@ function compare(pathStr, a, b) {
   checkCount++;
 
   if (a === undefined || b === undefined) {
-    problems.push(`${pathStr}: поле отсутствует (JS=${JSON.stringify(a)}, Python=${JSON.stringify(b)})`);
+    problems.push(`${pathStr}: поле отсутствует (JS=${JSON.stringify(a)}, эталон=${JSON.stringify(b)})`);
     return;
   }
   if (a === null || b === null) {
-    if (a !== b) problems.push(`${pathStr}: JS=${JSON.stringify(a)} Python=${JSON.stringify(b)}`);
+    if (a !== b) problems.push(`${pathStr}: JS=${JSON.stringify(a)} эталон=${JSON.stringify(b)}`);
     return;
   }
   if (typeof a === "object" && typeof b === "object") {
@@ -125,24 +128,24 @@ function compare(pathStr, a, b) {
     return;
   }
   if (typeof a === "boolean" || typeof b === "boolean") {
-    if (a !== b) problems.push(`${pathStr}: JS=${a} Python=${b}`);
+    if (a !== b) problems.push(`${pathStr}: JS=${a} эталон=${b}`);
     return;
   }
   if (isNumLike(a) && isNumLike(b)) {
     const diff = Math.abs(Number(a) - Number(b));
     if (diff > TOL) {
-      problems.push(`${pathStr}: JS=${a} Python=${b} (Δ=${diff.toFixed(6)})`);
+      problems.push(`${pathStr}: JS=${a} эталон=${b} (Δ=${diff.toFixed(6)})`);
     }
     return;
   }
   if (String(a) !== String(b)) {
-    problems.push(`${pathStr}: JS=${JSON.stringify(a)} Python=${JSON.stringify(b)}`);
+    problems.push(`${pathStr}: JS=${JSON.stringify(a)} эталон=${JSON.stringify(b)}`);
   }
 }
 
 function compareArray(pathStr, a, b) {
   if (a.length !== b.length) {
-    problems.push(`${pathStr}: длина JS=${a.length} Python=${b.length}`);
+    problems.push(`${pathStr}: длина JS=${a.length} эталон=${b.length}`);
     return;
   }
   // Сначала — по порядку
@@ -168,7 +171,7 @@ function compareArray(pathStr, a, b) {
         break;
       }
     }
-    if (!matched) unmatched.push(ordered.find((s) => s.startsWith(`${pathStr}[${i}]`)) || `${pathStr}[${i}]: элемент не найден в Python-эталоне`);
+    if (!matched) unmatched.push(ordered.find((s) => s.startsWith(`${pathStr}[${i}]`)) || `${pathStr}[${i}]: элемент не найден в эталоне`);
   }
   if (unmatched.length) problems.push(...unmatched.slice(0, 15));
 }

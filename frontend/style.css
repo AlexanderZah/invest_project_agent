@@ -541,3 +541,139 @@ input, select {
 }
 
 .xirr-help p { margin: 8px 0; }
+
+/* ---------- Таблица инструментов: строки и ячейки ---------- */
+
+.table.instruments-table tbody tr.inst-row {
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.table.instruments-table tbody tr.inst-row:hover { background: rgba(56, 189, 248, 0.08); }
+
+.table.instruments-table tbody tr.inst-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Первая колонка: тикер + название бумаги + теги (тип, счёт) */
+.inst-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+  max-width: 280px;
+  /* Название бумаги может быть длинным — разрешаем перенос внутри ячейки */
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.inst-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+
+.tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.weight-cell { display: flex; flex-direction: column; gap: 3px; min-width: 62px; }
+
+.weight-bar {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.weight-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+/* ---------- Состав портфеля (полоса весов) ---------- */
+
+.weights { margin-bottom: 12px; }
+
+.weights-title { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+
+.weights-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+
+.weights-bar > span { display: block; height: 100%; }
+
+.weights-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.weights-legend span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+
+/* ---------- Карточка инструмента (drill-down) ---------- */
+
+.back-btn { margin-bottom: 12px; background: var(--panel-2); }
+
+.inst-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.inst-title { margin: 0; font-size: 20px; }
+
+.inst-name { margin: 2px 0 4px; max-width: 520px; line-height: 1.3; }
+
+.inst-price { text-align: right; }
+.inst-price .value { font-size: 22px; font-weight: 700; }
+
+.card .row.payout-row {
+  align-items: center;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.card .row.payout-row:last-child { border-bottom: none; }
+
+/* ---------- Диаграммы календаря и калькулятора ---------- */
+
+.chart-legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); }
+
+.chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
+
+.chart-svg { display: block; width: 100%; height: 240px; }
+
+.chart-bar-declared { fill: var(--green); opacity: 0.85; }
+.chart-bar-forecast { fill: var(--yellow); opacity: 0.85; }
+.chart-area-proj { fill: url(#projGradient); opacity: 0.25; }
+
+@media (max-width: 640px) {
+  .chart-svg { height: 200px; }
+
+  /* В мобильной карточке-строке первая ячейка — заголовок строки */
+  .table.instruments-table td:first-child { display: block; padding-bottom: 6px; }
+  .inst-cell { min-width: 0; max-width: none; }
+  .inst-head { flex-direction: column; }
+  .inst-price { text-align: left; }
+}

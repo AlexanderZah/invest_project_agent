@@ -60,7 +60,7 @@ jobs:
       - name: Install npm deps
         run: npm ci
 
-      - name: Verify JS analytics vs Python reference + sync integration test
+      - name: Verify analytics against golden fixture + sync integration test
         run: npm test
 
       - name: Copy web assets + sync Capacitor

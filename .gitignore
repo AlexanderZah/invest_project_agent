@@ -1,10 +1,5 @@
 .env
-certs
 
 # Capacitor / mobile
 mobile/node_modules/
 mobile/www/
-
-# Python cache
-__pycache__/
-*.pyc

@@ -58,8 +58,34 @@ function fmtShortMoney(value) {
 
 function fmtDate(iso) {
   if (!iso) return "";
-  const [y, m, d] = iso.split("-");
-  return `${d}.${m}.${y.slice(2)}`;
+  const [y, m, d] = String(iso).slice(0, 10).split("-");
+  if (!y || !m || !d) return String(iso);
+  return `${d}.${m}.${y}`;
+}
+
+/** Сколько дней осталось до даты (ISO, без времени). null — если даты нет. */
+function daysUntil(iso) {
+  if (!iso) return null;
+  const target = new Date(String(iso).slice(0, 10) + "T00:00:00");
+  if (Number.isNaN(target.getTime())) return null;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((target - today) / 86400000);
+}
+
+const MONTHS_SHORT = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+
+/** "2027-01" → "янв 27" */
+function fmtMonthShort(key) {
+  const [y, m] = String(key).split("-");
+  const name = MONTHS_SHORT[Number(m) - 1] || m;
+  return `${name} ${String(y).slice(2)}`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
 }
 
 function toast(msg, ms = 2500) {
@@ -96,10 +122,17 @@ function activateTab(tab) {
   btn.classList.add("active");
   document.getElementById("tab-" + tab).classList.add("active");
   if (tab === "dashboard") loadChart();
-  if (tab === "instruments") loadInstruments();
+  if (tab === "instruments") {
+    closeInstrumentCard();
+    loadInstruments();
+  }
   if (tab === "calendar") loadCalendar();
   if (tab === "calculator") {
-    loadAccountsIntoSelects().then(() => loadContributionHint());
+    loadAccountsIntoSelects().then(() => {
+      loadContributionHint();
+      // При первом открытии сразу показываем прогноз с авто-параметрами
+      if (!document.getElementById("calc-result").children.length) runCalculation();
+    });
   }
   if (tab === "settings") loadSettings();
   return true;
@@ -152,9 +185,14 @@ async function loadSummary() {
 
 // ---------- Счета в селекты ----------
 
+// Справочник счетов (id → {name, account_type}) для подписей в таблице и карточке
+const accountsById = new Map();
+
 async function loadAccountsIntoSelects() {
   try {
     const accounts = await api("/api/accounts");
+    accountsById.clear();
+    for (const a of accounts) accountsById.set(Number(a.id), a);
     for (const id of ["calendar-account", "calc-account", "inst-account", "chart-account"]) {
       const sel = document.getElementById(id);
       if (!sel) continue;
@@ -365,6 +403,85 @@ function attachChartHover(svg, series, xFn, yFn, W, H, PAD) {
   overlay.addEventListener("touchend", onLeave);
 }
 
+// ---------- Общий хелпер подсказок для SVG-графиков ----------
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/**
+ * Подсказка по индексу для столбчатых и линейных графиков (без времён рядов).
+ * render(i) возвращает { x, y, title, lines, guide, marker } в координатах viewBox.
+ */
+function attachIndexHover(svg, { count, xAt, W, H, PAD, tipW = 172, render }) {
+  svg.querySelectorAll(".chart-tooltip").forEach((el) => el.remove());
+
+  const group = document.createElementNS(SVG_NS, "g");
+  group.setAttribute("class", "chart-tooltip");
+  group.style.pointerEvents = "none";
+  group.style.display = "none";
+  svg.appendChild(group);
+
+  const overlay = document.createElementNS(SVG_NS, "rect");
+  overlay.setAttribute("x", PAD.left);
+  overlay.setAttribute("y", PAD.top);
+  overlay.setAttribute("width", W - PAD.left - PAD.right);
+  overlay.setAttribute("height", H - PAD.top - PAD.bottom);
+  overlay.setAttribute("fill", "transparent");
+  overlay.style.pointerEvents = "all";
+  overlay.style.cursor = "crosshair";
+  svg.appendChild(overlay);
+
+  const onMove = (evt) => {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const px = ((evt.clientX - rect.left) / rect.width) * W;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < count; i++) {
+      const d = Math.abs(xAt(i) - px);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+
+    const info = render(bestIdx);
+    if (!info) return;
+
+    const lineH = 15;
+    const tipH = 20 + lineH * info.lines.length;
+    const tipX = Math.min(Math.max(info.x + 8, PAD.left), W - tipW - 4);
+    const tipY = Math.max(info.y - tipH - 10, 4);
+
+    group.innerHTML = `
+      ${info.guide ? `<line class="chart-grid" x1="${info.x}" y1="${PAD.top}" x2="${info.x}" y2="${H - PAD.bottom}" />` : ""}
+      ${info.marker ? `<circle class="chart-point" cx="${info.x}" cy="${info.y}" r="4" />` : ""}
+      <rect class="chart-tooltip-bg" x="${tipX}" y="${tipY}" width="${tipW}" height="${tipH}" rx="6" />
+      <text class="chart-tooltip-text" x="${tipX + 8}" y="${tipY + 15}">${info.title}</text>
+      ${info.lines
+        .map(
+          (l, k) =>
+            `<text class="chart-tooltip-sub" x="${tipX + 8}" y="${tipY + 15 + lineH * (k + 1)}">${l}</text>`
+        )
+        .join("")}
+    `;
+    group.style.display = "";
+  };
+
+  const onLeave = () => {
+    group.style.display = "none";
+  };
+
+  overlay.addEventListener("mousemove", onMove);
+  overlay.addEventListener("mouseleave", onLeave);
+  overlay.addEventListener("touchstart", (e) => {
+    if (e.touches.length) onMove(e.touches[0]);
+  }, { passive: true });
+  overlay.addEventListener("touchmove", (e) => {
+    if (e.touches.length) onMove(e.touches[0]);
+  }, { passive: true });
+  overlay.addEventListener("touchend", onLeave);
+}
+
 // ---------- Инструменты ----------
 
 const TYPE_LABELS = {
@@ -379,26 +496,38 @@ const TYPE_LABELS = {
 
 const INST_SORT_STORAGE_KEY = "inst-sort";
 let instrumentsData = [];
+// Отсортированные строки последнего рендера (для drill-down по клику)
+let instRows = [];
 // По умолчанию — как отдаёт бэкенд: по стоимости вниз.
 let instSort = { key: "current_value", dir: "desc" };
 
 // Ключи сортировки, которые сравниваются как строки (остальные — как числа).
-const INST_TEXT_SORT_KEYS = new Set(["ticker", "type"]);
-// Полный список допустимых ключей (заголовки таблицы + «Тип» из селекта).
+const INST_TEXT_SORT_KEYS = new Set(["ticker", "type", "name"]);
+// Допустимые ключи: видимые колонки таблицы + «Тип» из селекта.
 const INST_SORT_KEYS = new Set([
   "ticker",
+  "name",
   "type",
   "quantity",
+  "current_price",
   "current_value",
   "weight_pct",
-  "invested",
-  "unrealized_pnl",
-  "received_income",
+  "unrealized_pnl_pct",
   "forward_income_total",
-  "forward_yield_pct",
-  "xirr_pct",
-  "total_pnl",
 ]);
+
+// Палитра для сегментов состава портфеля (цвет закреплён за тикером)
+const INST_COLORS = [
+  "#38bdf8", "#a78bfa", "#f472b6", "#22c55e", "#eab308",
+  "#fb923c", "#60a5fa", "#2dd4bf", "#f87171", "#c084fc",
+];
+
+function instColor(it) {
+  const key = String(it.ticker || "");
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) % 9973;
+  return INST_COLORS[h % INST_COLORS.length];
+}
 
 function instSortIsText(key) {
   return INST_TEXT_SORT_KEYS.has(key);
@@ -447,9 +576,10 @@ function sortInstruments(list) {
     if (key === "type") return typeCmp(a, b);
 
     if (isText) {
-      const av = String(a[key] ?? "").toLowerCase();
-      const bv = String(b[key] ?? "").toLowerCase();
-      return av.localeCompare(bv, "ru") * factor;
+      // Названия может не быть (старые данные до обогащения) — тогда сравниваем по тикеру.
+      const valOf = (it) =>
+        String(key === "name" ? it.name || it.ticker || "" : it[key] ?? "").toLowerCase();
+      return valOf(a).localeCompare(valOf(b), "ru") * factor;
     }
 
     const av = a[key] === null || a[key] === undefined || a[key] === "" ? null : Number(a[key]);
@@ -483,48 +613,301 @@ function updateInstSortIndicators() {
   }
 }
 
+/** Верхняя полоса «Состав портфеля»: доли инструментов по стоимости. */
+function renderInstWeights(rows) {
+  const el = document.getElementById("inst-weights");
+  if (!el) return;
+
+  const total = rows.reduce((sum, it) => sum + (Number(it.current_value) || 0), 0);
+  if (!rows.length || total <= 0) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  el.hidden = false;
+
+  // Одинаковые тикеры (в разных портфелях) различаем по названию счёта.
+  const tickerCounts = new Map();
+  for (const it of rows) {
+    tickerCounts.set(it.ticker, (tickerCounts.get(it.ticker) || 0) + 1);
+  }
+
+  const segments = rows
+    .map((it) => ({
+      it,
+      color: instColor(it),
+      share: ((Number(it.current_value) || 0) / total) * 100,
+    }))
+    .filter((s) => s.share > 0);
+
+  el.innerHTML = `
+    <div class="weights-title">Состав портфеля</div>
+    <div class="weights-bar">
+      ${segments
+        .map(
+          (s) =>
+            `<span style="width:${s.share.toFixed(2)}%;background:${s.color}" title="${escapeHtml(s.it.ticker)} · ${fmtPct(s.share.toFixed(2))}"></span>`
+        )
+        .join("")}
+    </div>
+    <div class="weights-legend">
+      ${segments
+        .map((s) => {
+          const acc = accountsById.get(Number(s.it.account_id));
+          const needAcc = tickerCounts.get(s.it.ticker) > 1 && acc;
+          const label = needAcc ? `${s.it.ticker} · ${acc.name}` : s.it.ticker;
+          return `<span><i class="dot" style="background:${s.color}"></i>${escapeHtml(label)} ${fmtPct(s.share.toFixed(2))}</span>`;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
 function renderInstrumentsTable() {
   const tbody = document.getElementById("inst-body");
+  if (!tbody) return;
   const rows = sortInstruments(instrumentsData);
-  tbody.innerHTML = "";
+  instRows = rows;
 
-  for (const it of rows) {
-    const typeLabel = instTypeLabel(it);
-    const pnlClass = Number(it.unrealized_pnl) >= 0 ? "positive" : "negative";
-    const totalClass = Number(it.total_pnl) >= 0 ? "positive" : "negative";
-    const isForecast = Number(it.forward_income_forecast) > 0 && Number(it.forward_income_declared) === 0;
+  if (!rows.length) {
+    tbody.innerHTML =
+      '<tr><td colspan="7" style="text-align:center;color:var(--muted)">Нет инструментов в портфеле</td></tr>';
+    renderInstWeights([]);
+    return;
+  }
 
-    tbody.innerHTML += `
-      <tr>
-        <td data-label="Тикер">
-          <b>${it.ticker}</b><br>
-          <span class="muted-small">${typeLabel}</span>
-        </td>
-        <td data-label="Кол-во">${fmtQty(it.quantity)}</td>
-        <td data-label="Стоимость">${fmtMoney(it.current_value)}</td>
-        <td data-label="Вес">${fmtPct(it.weight_pct)}</td>
-        <td data-label="Вложено">${fmtMoney(it.invested)}</td>
-        <td data-label="Нереал. P&amp;L" class="${pnlClass}">
-          ${fmtMoney(it.unrealized_pnl)}<br>
-          <span class="muted-small">${fmtPct(it.unrealized_pnl_pct)}</span>
-        </td>
-        <td data-label="Получено">${fmtMoney(it.received_income)}</td>
-        <td data-label="Годовой доход">
-          ${fmtMoney(it.forward_income_total)}
-          ${isForecast ? '<br><span class="muted-small forecast">прогноз</span>' : ''}
-        </td>
-        <td data-label="Fwd Yield" class="positive">${fmtPct(it.forward_yield_pct)}</td>
-        <td data-label="XIRR" title="Период: ${it.xirr_period_days} дн.">${fmtXirr(it.xirr_pct, it.xirr_period_days)}</td>
-        <td data-label="Итого P&amp;L" class="${totalClass}">
-          ${fmtMoney(it.total_pnl)}<br>
-          <span class="muted-small">${fmtPct(it.total_pnl_pct)}</span>
-        </td>
-      </tr>
+  tbody.innerHTML = rows
+    .map((it, idx) => {
+      const typeLabel = instTypeLabel(it);
+      const acc = accountsById.get(Number(it.account_id));
+      const pnlClass = pctClass(it.unrealized_pnl_pct);
+      const isForecast =
+        Number(it.forward_income_forecast) > 0 && Number(it.forward_income_declared) === 0;
+      const weight = Number(it.weight_pct) || 0;
+
+      return `
+        <tr class="inst-row" data-idx="${idx}" tabindex="0" role="button"
+            aria-label="Подробнее: ${escapeHtml(it.ticker)}">
+          <td>
+            <div class="inst-cell">
+              <b>${escapeHtml(it.ticker)}</b>
+              <span class="muted-small">${escapeHtml(it.name || "")}</span>
+              <span class="inst-tags">
+                <span class="tag">${escapeHtml(typeLabel)}</span>
+                ${acc ? `<span class="tag">${escapeHtml(acc.name)}</span>` : ""}
+              </span>
+            </div>
+          </td>
+          <td data-label="Кол-во">${fmtQty(it.quantity)}</td>
+          <td data-label="Цена">${fmtMoney(it.current_price)}</td>
+          <td data-label="Стоимость">${fmtMoney(it.current_value)}</td>
+          <td data-label="Вес">
+            <div class="weight-cell">
+              <span>${fmtPct(it.weight_pct)}</span>
+              <span class="weight-bar"><span style="width:${Math.min(100, Math.max(2, weight))}%"></span></span>
+            </div>
+          </td>
+          <td data-label="P&amp;L" class="${pnlClass}">
+            ${fmtPct(it.unrealized_pnl_pct)}<br>
+            <span class="muted-small">${fmtMoney(it.unrealized_pnl)}</span>
+          </td>
+          <td data-label="Доход">
+            ${fmtMoney(it.forward_income_total)}
+            ${isForecast ? '<br><span class="muted-small forecast">прогноз</span>' : ""}
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  renderInstWeights(rows);
+}
+
+// --- Карточка инструмента (drill-down) ---
+
+let instPayoutsToken = 0;
+
+function instRow(label, value, cls = "") {
+  return `<div class="row"><span>${label}</span><span class="${cls}">${value}</span></div>`;
+}
+
+function renderInstrumentCard(it) {
+  const acc = accountsById.get(Number(it.account_id));
+  const typeLabel = instTypeLabel(it);
+  const isForecast =
+    Number(it.forward_income_forecast) > 0 && Number(it.forward_income_declared) === 0;
+
+  const positionCard = `
+    <div class="card">
+      <h3>Позиция</h3>
+      ${instRow("Количество", fmtQty(it.quantity))}
+      ${instRow("Текущая цена", fmtMoney(it.current_price))}
+      ${instRow("Средняя цена", fmtMoney(it.avg_price))}
+      ${instRow("Стоимость", `<b>${fmtMoney(it.current_value)}</b>`)}
+      ${instRow("Вес в портфеле", fmtPct(it.weight_pct))}
+      ${instRow("Вложено", fmtMoney(it.invested))}
+      ${instRow(
+        "Нереал. P&amp;L",
+        `${fmtMoney(it.unrealized_pnl)} · ${fmtPct(it.unrealized_pnl_pct)}`,
+        pctClass(it.unrealized_pnl_pct)
+      )}
+    </div>
+  `;
+
+  const incomeCard = `
+    <div class="card">
+      <h3>Доходность</h3>
+      ${instRow("Получено выплат", fmtMoney(it.received_income))}
+      ${instRow(
+        "Годовой доход",
+        `${fmtMoney(it.forward_income_total)}${isForecast ? ' <span class="forecast">прогноз</span>' : ""}`
+      )}
+      ${instRow("в т.ч. объявлено", fmtMoney(it.forward_income_declared))}
+      ${instRow("в т.ч. прогноз", fmtMoney(it.forward_income_forecast), "forecast")}
+      ${instRow("Forward Yield", fmtPct(it.forward_yield_pct), "positive")}
+      ${instRow(
+        "Итого P&amp;L",
+        `${fmtMoney(it.total_pnl)} · ${fmtPct(it.total_pnl_pct)}`,
+        pctClass(it.total_pnl_pct)
+      )}
+      ${instRow("XIRR", fmtXirr(it.xirr_pct, it.xirr_period_days))}
+    </div>
+  `;
+
+  // Блок облигации — только для облигаций (номинал / дата погашения из T-Invest)
+  let bondCard = "";
+  if (it.type === "bond" || it.face_value || it.maturity_date) {
+    const days = daysUntil(it.maturity_date);
+    const daysText = days === null ? "—" : days >= 0 ? `${days} дн.` : `${-days} дн. назад`;
+    bondCard = `
+      <div class="card">
+        <h3>Облигация</h3>
+        ${instRow("Номинал", it.face_value ? fmtMoney(it.face_value) : "—")}
+        ${instRow("Погашение", it.maturity_date ? fmtDate(it.maturity_date) : "—")}
+        ${instRow("До погашения", daysText)}
+      </div>
     `;
   }
 
-  if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="11" style="text-align:center;color:var(--muted)">Нет инструментов в портфеле</td></tr>';
+  return `
+    <div class="inst-card">
+      <div class="inst-head">
+        <div>
+          <h2 class="inst-title">${escapeHtml(it.ticker)}</h2>
+          <div class="muted-small inst-name">${escapeHtml(it.name || "")}</div>
+          <div class="inst-tags">
+            <span class="tag">${escapeHtml(typeLabel)}</span>
+            ${acc ? `<span class="tag">${escapeHtml(acc.name)}</span>` : ""}
+          </div>
+        </div>
+        <div class="inst-price">
+          <div class="value">${fmtMoney(it.current_value)}</div>
+          <div class="muted-small">${fmtQty(it.quantity)} шт · ${fmtMoney(it.current_price)}</div>
+        </div>
+      </div>
+      <div class="cards">
+        ${positionCard}
+        ${incomeCard}
+        ${bondCard}
+      </div>
+      <div class="card">
+        <h3>Ближайшие выплаты</h3>
+        <div id="inst-payouts" class="muted-small">Загрузка…</div>
+      </div>
+    </div>
+  `;
+}
+
+function openInstrumentCard(it) {
+  if (!it) return;
+  const listView = document.getElementById("inst-list-view");
+  const detailView = document.getElementById("inst-detail-view");
+  const detail = document.getElementById("inst-detail");
+  if (!listView || !detailView || !detail) return;
+
+  listView.hidden = true;
+  detailView.hidden = false;
+  detail.innerHTML = renderInstrumentCard(it);
+  window.scrollTo({ top: 0 });
+  loadInstrumentPayouts(it);
+}
+
+function closeInstrumentCard() {
+  const listView = document.getElementById("inst-list-view");
+  const detailView = document.getElementById("inst-detail-view");
+  if (listView) listView.hidden = false;
+  if (detailView) detailView.hidden = true;
+  instPayoutsToken++;
+}
+
+/** Ближайшие выплаты по инструменту (из того же календаря, что и вкладка «Календарь»). */
+async function loadInstrumentPayouts(it) {
+  const token = ++instPayoutsToken;
+  const accountId = document.getElementById("inst-account").value;
+  let url = "/api/analytics/calendar?months=12";
+  if (accountId) url += `&account_id=${accountId}`;
+
+  try {
+    const data = await api(url);
+    if (token !== instPayoutsToken) return;
+    const target = document.getElementById("inst-payouts");
+    if (!target) return;
+
+    const rows = (data.items || [])
+      .filter((p) => p.ticker === it.ticker)
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
+    if (!rows.length) {
+      target.className = "muted-small";
+      target.textContent = "Нет объявленных выплат в ближайшие 12 месяцев";
+      return;
+    }
+
+    target.className = "";
+    target.innerHTML = rows
+      .map((p) => {
+        const kind = p.kind === "coupon" ? "Купон" : "Дивиденд";
+        const badge =
+          p.status === "forecast" ? "прогноз" : p.status === "paid" ? "выплачено" : "объявлено";
+        return `
+          <div class="row payout-row">
+            <span>${fmtDate(p.date)} · ${kind}</span>
+            <span class="${p.status === "forecast" ? "forecast" : ""}">
+              ${fmtMoney(p.amount)} <span class="badge ${p.status}">${badge}</span>
+            </span>
+          </div>
+        `;
+      })
+      .join("");
+  } catch (e) {
+    if (token !== instPayoutsToken) return;
+    const target = document.getElementById("inst-payouts");
+    if (target) target.textContent = "Не удалось загрузить выплаты";
+  }
+}
+
+function initInstrumentDrilldown() {
+  const tbody = document.getElementById("inst-body");
+  if (tbody) {
+    tbody.addEventListener("click", (e) => {
+      const tr = e.target.closest("tr.inst-row");
+      if (tr) openInstrumentCard(instRows[Number(tr.dataset.idx)]);
+    });
+    tbody.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const tr = e.target.closest("tr.inst-row");
+      if (!tr) return;
+      e.preventDefault();
+      openInstrumentCard(instRows[Number(tr.dataset.idx)]);
+    });
+  }
+
+  const back = document.getElementById("inst-back");
+  if (back) {
+    back.addEventListener("click", () => {
+      closeInstrumentCard();
+      window.scrollTo({ top: 0 });
+    });
   }
 }
 
@@ -617,7 +1000,8 @@ async function loadInstruments() {
       helpEl = document.createElement("div");
       helpEl.id = "xirr-help";
       helpEl.className = "xirr-help";
-      document.querySelector("#tab-instruments").appendChild(helpEl);
+      // Справку кладём внутрь списка — чтобы она скрывалась вместе с ним в карточке
+      (document.getElementById("inst-list-view") || document.querySelector("#tab-instruments")).appendChild(helpEl);
     }
     helpEl.innerHTML = `
       <b>Что такое XIRR?</b>
@@ -647,6 +1031,105 @@ document.getElementById("inst-account").addEventListener("change", loadInstrumen
 
 // ---------- Календарь ----------
 
+/** Столбчатая диаграмма выплат по месяцам: объявленные (зелёные) + прогноз (жёлтые). */
+function renderCalendarChart(items) {
+  const svg = document.getElementById("calendar-chart");
+  const wrap = document.getElementById("calendar-chart-wrap");
+  const empty = document.getElementById("calendar-chart-empty");
+  if (!svg || !wrap || !empty) return;
+
+  const byMonth = new Map();
+  for (const p of items || []) {
+    const key = String(p.date || "").slice(0, 7);
+    if (key.length !== 7) continue;
+    if (!byMonth.has(key)) byMonth.set(key, { key, declared: 0, forecast: 0 });
+    const bucket = byMonth.get(key);
+    const amount = Number(p.amount) || 0;
+    if (p.status === "forecast") bucket.forecast += amount;
+    else bucket.declared += amount;
+  }
+  const months = [...byMonth.values()].sort((a, b) => (a.key < b.key ? -1 : 1));
+
+  if (!months.length) {
+    svg.innerHTML = "";
+    wrap.hidden = true;
+    empty.hidden = false;
+    return;
+  }
+  wrap.hidden = false;
+  empty.hidden = true;
+
+  const W = 800;
+  const H = 240;
+  const PAD = { top: 16, right: 16, bottom: 34, left: 56 };
+  const innerW = W - PAD.left - PAD.right;
+  const innerH = H - PAD.top - PAD.bottom;
+
+  const maxTotal = Math.max(...months.map((m) => m.declared + m.forecast), 1);
+  const maxY = maxTotal * 1.1; // запас под подсказку и «шапку» столбца
+
+  const slot = innerW / months.length;
+  const barW = Math.min(slot * 0.62, 56);
+  const xAt = (i) => PAD.left + slot * (i + 0.5);
+  const yAt = (v) => PAD.top + innerH - (v / maxY) * innerH;
+
+  let gridSvg = "";
+  const gridLines = 4;
+  for (let i = 0; i <= gridLines; i++) {
+    const py = yAt((maxY * i) / gridLines);
+    gridSvg += `<line class="chart-grid" x1="${PAD.left}" y1="${py}" x2="${W - PAD.right}" y2="${py}" />`;
+    gridSvg += `<text class="chart-axis-label" x="${PAD.left - 6}" y="${py + 4}" text-anchor="end">${fmtShortMoney((maxY * i) / gridLines)}</text>`;
+  }
+
+  let barsSvg = "";
+  let labelsSvg = "";
+  const labelStep = months.length > 12 ? 2 : 1;
+  months.forEach((m, i) => {
+    const cx = xAt(i);
+    const total = m.declared + m.forecast;
+    const base = yAt(0);
+    const yDecl = yAt(m.declared);
+    const yTop = yAt(total);
+
+    if (m.declared > 0) {
+      barsSvg += `<rect class="chart-bar-declared" x="${cx - barW / 2}" y="${yDecl}" width="${barW}" height="${Math.max(1, base - yDecl)}" rx="${m.forecast > 0 ? 0 : 3}" />`;
+    }
+    if (m.forecast > 0) {
+      barsSvg += `<rect class="chart-bar-forecast" x="${cx - barW / 2}" y="${yTop}" width="${barW}" height="${Math.max(1, yDecl - yTop)}" rx="3" />`;
+    }
+    if (i % labelStep === 0) {
+      labelsSvg += `<text class="chart-axis-label" x="${cx}" y="${H - 10}" text-anchor="middle">${fmtMonthShort(m.key)}</text>`;
+    }
+  });
+
+  svg.innerHTML = `${gridSvg}${barsSvg}${labelsSvg}`;
+
+  attachIndexHover(svg, {
+    count: months.length,
+    xAt,
+    W,
+    H,
+    PAD,
+    render: (i) => {
+      const m = months[i];
+      const total = m.declared + m.forecast;
+      return {
+        x: xAt(i),
+        y: yAt(total),
+        guide: true,
+        marker: false,
+        title: `${fmtMonthShort(m.key)} · ${fmtShortMoney(total)} ₽`,
+        lines: [
+          `Объявлено: ${fmtShortMoney(m.declared)} ₽`,
+          `Прогноз: ${fmtShortMoney(m.forecast)} ₽`,
+        ],
+      };
+    },
+  });
+}
+
+const PAYOUT_STATUS_LABELS = { declared: "объявлено", forecast: "прогноз", paid: "выплачено" };
+
 async function loadCalendar() {
   const accountId = document.getElementById("calendar-account").value;
   const months = document.getElementById("calendar-months").value || 12;
@@ -662,17 +1145,20 @@ async function loadCalendar() {
       <div>Итого: <b class="positive">${fmtMoney(data.grand_total)}</b></div>
     `;
 
+    renderCalendarChart(data.items);
+
     const tbody = document.getElementById("calendar-body");
     tbody.innerHTML = "";
     for (const it of data.items) {
       const kindLabel = it.kind === "coupon" ? "Купон" : "Дивиденд";
+      const statusLabel = PAYOUT_STATUS_LABELS[it.status] || it.status;
       tbody.innerHTML += `
         <tr>
-          <td data-label="Дата">${it.date}</td>
+          <td data-label="Дата">${fmtDate(it.date)}</td>
           <td data-label="Тикер">${it.ticker}</td>
           <td data-label="Тип">${kindLabel}</td>
           <td data-label="Сумма">${fmtMoney(it.amount)}</td>
-          <td data-label="Статус"><span class="badge ${it.status}">${it.status}</span></td>
+          <td data-label="Статус"><span class="badge ${it.status}">${statusLabel}</span></td>
         </tr>
       `;
     }
@@ -710,8 +1196,121 @@ async function loadContributionHint() {
 
 document.getElementById("calc-account").addEventListener("change", loadContributionHint);
 
-document.getElementById("calc-form").addEventListener("submit", async (e) => {
+document.getElementById("calc-form").addEventListener("submit", (e) => {
   e.preventDefault();
+  runCalculation();
+});
+
+/** Прогноз роста капитала: линия «стоимость» и пунктир «внесено». */
+function renderProjectionChart(schedule) {
+  const svg = document.getElementById("calc-chart");
+  if (!svg) return;
+  const block = document.getElementById("calc-chart-block");
+
+  if (!Array.isArray(schedule) || schedule.length < 2) {
+    svg.innerHTML = "";
+    if (block) block.hidden = true;
+    return;
+  }
+  if (block) block.hidden = false;
+
+  // «Внесено» = стартовый капитал + все взносы к концу года.
+  let contributed = Number(schedule[0].start) || 0;
+  const points = schedule.map((row) => {
+    contributed += Number(row.contribution) || 0;
+    return {
+      year: row.year,
+      value: Number(row.end) || 0,
+      invested: contributed,
+      interest: Number(row.interest) || 0,
+    };
+  });
+
+  let maxY = 0;
+  for (const p of points) maxY = Math.max(maxY, p.value, p.invested);
+  if (maxY <= 0) {
+    svg.innerHTML = "";
+    return;
+  }
+  maxY *= 1.08;
+
+  const W = 800;
+  const H = 240;
+  const PAD = { top: 16, right: 16, bottom: 34, left: 56 };
+  const innerW = W - PAD.left - PAD.right;
+  const innerH = H - PAD.top - PAD.bottom;
+
+  const x = (i) =>
+    points.length === 1 ? PAD.left + innerW / 2 : PAD.left + (i / (points.length - 1)) * innerW;
+  const y = (v) => PAD.top + innerH - (v / maxY) * innerH;
+
+  let gridSvg = "";
+  const gridLines = 4;
+  for (let i = 0; i <= gridLines; i++) {
+    const val = (maxY * i) / gridLines;
+    const py = y(val);
+    gridSvg += `<line class="chart-grid" x1="${PAD.left}" y1="${py}" x2="${W - PAD.right}" y2="${py}" />`;
+    gridSvg += `<text class="chart-axis-label" x="${PAD.left - 6}" y="${py + 4}" text-anchor="end">${fmtShortMoney(val)}</text>`;
+  }
+
+  const valuePoints = points.map((p, i) => `${x(i)},${y(p.value)}`).join(" ");
+  const investedPoints = points.map((p, i) => `${x(i)},${y(p.invested)}`).join(" ");
+  const areaPath =
+    `M ${x(0)},${y(points[0].value)} ` +
+    points.map((p, i) => `L ${x(i)},${y(p.value)}`).join(" ") +
+    ` L ${x(points.length - 1)},${y(0)} L ${x(0)},${y(0)} Z`;
+
+  const dotsSvg =
+    points.length <= 15
+      ? points.map((p, i) => `<circle class="chart-point" cx="${x(i)}" cy="${y(p.value)}" r="2.5" />`).join("")
+      : "";
+
+  let xLabelSvg = "";
+  const labelStep = points.length > 12 ? Math.ceil(points.length / 8) : 1;
+  points.forEach((p, i) => {
+    if (i % labelStep !== 0 && i !== points.length - 1) return;
+    xLabelSvg += `<text class="chart-axis-label" x="${x(i)}" y="${H - 10}" text-anchor="middle">${p.year} г.</text>`;
+  });
+
+  svg.innerHTML = `
+    <defs>
+      <linearGradient id="projGradient" x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.6" />
+        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
+      </linearGradient>
+    </defs>
+    ${gridSvg}
+    <path class="chart-area-proj" d="${areaPath}" />
+    <polyline class="chart-line-value" points="${valuePoints}" />
+    <polyline class="chart-line-invested" points="${investedPoints}" />
+    ${dotsSvg}
+    ${xLabelSvg}
+  `;
+
+  attachIndexHover(svg, {
+    count: points.length,
+    xAt: x,
+    W,
+    H,
+    PAD,
+    render: (i) => {
+      const p = points[i];
+      return {
+        x: x(i),
+        y: y(p.value),
+        guide: true,
+        marker: true,
+        title: `Год ${p.year} · ${fmtShortMoney(p.value)} ₽`,
+        lines: [
+          `Взносы: ${fmtShortMoney(p.invested)} ₽`,
+          `Проценты: ${fmtShortMoney(p.interest)} ₽`,
+        ],
+      };
+    },
+  });
+}
+
+async function runCalculation() {
   const accountId = document.getElementById("calc-account").value;
   const rateRaw = document.getElementById("calc-rate").value;
   const pmtRaw = document.getElementById("calc-pmt").value;
@@ -755,6 +1354,18 @@ document.getElementById("calc-form").addEventListener("submit", async (e) => {
         <div class="row"><span>Взнос/мес${sourceLabel}</span><span>${fmtMoney(data.monthly_contribution)}</span></div>
         <div class="row"><span>Взносы за период</span><span>${fmtMoney(data.total_contributions)}</span></div>
       </div>
+      <div class="chart-block" id="calc-chart-block" hidden>
+        <div class="chart-header">
+          <h2>Рост капитала</h2>
+          <div class="chart-legend">
+            <span><i class="dot" style="background: var(--accent)"></i>стоимость</span>
+            <span><i class="dot" style="background: var(--muted)"></i>внесено</span>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <svg id="calc-chart" class="chart-svg" viewBox="0 0 800 240" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+      </div>
       <table class="table">
         <thead><tr>
           <th>Год</th><th>На начало</th><th>Проценты</th><th>Взносы</th><th>На конец</th>
@@ -762,10 +1373,11 @@ document.getElementById("calc-form").addEventListener("submit", async (e) => {
         <tbody>${rows}</tbody>
       </table>
     `;
+    renderProjectionChart(data.schedule);
   } catch (e) {
     toast("Ошибка расчёта: " + e.message);
   }
-});
+}
 
 // ---------- Настройки ----------
 
@@ -1002,6 +1614,7 @@ document.getElementById("onboarding-token-form").addEventListener("submit", asyn
 // ---------- Инициализация ----------
 
 initInstrumentsSorting();
+initInstrumentDrilldown();
 
 const ready = isLocalMode() ? seedDefaults().catch(() => {}) : Promise.resolve();
 

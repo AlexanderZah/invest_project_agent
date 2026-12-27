@@ -1,7 +1,7 @@
 {
  "app": "divcash-fixture",
  "version": 1,
- "exported_at": "2026-12-27T13:18:42.540423+00:00",
+ "exported_at": "2026-12-27T20:47:06.445987+00:00",
  "today": "2026-12-27",
  "data": {
   "accounts": [
@@ -37,11 +37,11 @@
     "name": "ОФЗ 26238",
     "type": "bond",
     "currency": "RUB",
-    "face_value": null,
+    "face_value": "1000.0000",
     "coupon_rate": null,
-    "maturity_date": null,
+    "maturity_date": "2029-06-14",
     "fund_yield_ttm": null,
-    "updated_at": "2026-12-27T13:18:42"
+    "updated_at": "2026-12-27T20:47:06"
    },
    {
     "id": 2,
@@ -55,7 +55,7 @@
     "coupon_rate": null,
     "maturity_date": null,
     "fund_yield_ttm": null,
-    "updated_at": "2026-12-27T13:18:42"
+    "updated_at": "2026-12-27T20:47:06"
    },
    {
     "id": 3,
@@ -69,7 +69,7 @@
     "coupon_rate": null,
     "maturity_date": null,
     "fund_yield_ttm": null,
-    "updated_at": "2026-12-27T13:18:42"
+    "updated_at": "2026-12-27T20:47:06"
    },
    {
     "id": 4,
@@ -83,7 +83,7 @@
     "coupon_rate": null,
     "maturity_date": null,
     "fund_yield_ttm": null,
-    "updated_at": "2026-12-27T13:18:42"
+    "updated_at": "2026-12-27T20:47:06"
    }
   ],
   "positions": [
@@ -96,7 +96,7 @@
     "current_price": "1012.500000",
     "current_value": "50625.00",
     "currency": "RUB",
-    "updated_at": "2026-12-27T13:18:42"
+    "updated_at": "2026-12-27T20:47:06"
    },
    {
     "id": 2,
@@ -107,7 +107,7 @@
     "current_price": "310.200000",
     "current_value": "31020.00",
     "currency": "RUB",
-    "updated_at": "2026-12-27T13:18:42"
+    "updated_at": "2026-12-27T20:47:06"
    },
    {
     "id": 3,
@@ -118,7 +118,7 @@
     "current_price": "7.650000",
     "current_value": "3060.00",
     "currency": "RUB",
-    "updated_at": "2026-12-27T13:18:42"
+    "updated_at": "2026-12-27T20:47:06"
    },
    {
     "id": 4,
@@ -129,7 +129,7 @@
     "current_price": "1012.500000",
     "current_value": "30375.00",
     "currency": "RUB",
-    "updated_at": "2026-12-27T13:18:42"
+    "updated_at": "2026-12-27T20:47:06"
    },
    {
     "id": 5,
@@ -140,7 +140,7 @@
     "current_price": "310.200000",
     "current_value": "15510.00",
     "currency": "RUB",
-    "updated_at": "2026-12-27T13:18:42"
+    "updated_at": "2026-12-27T20:47:06"
    },
    {
     "id": 6,
@@ -151,7 +151,7 @@
     "current_price": "122.400000",
     "current_value": "24480.00",
     "currency": "RUB",
-    "updated_at": "2026-12-27T13:18:42"
+    "updated_at": "2026-12-27T20:47:06"
    }
   ],
   "trades": [
@@ -1163,7 +1163,7 @@
     "instrument_id": null,
     "yield_rate": "16.5000",
     "label": "base",
-    "updated_at": "2026-12-27T13:18:42"
+    "updated_at": "2026-12-27T20:47:06"
    }
   ]
  },
@@ -1360,6 +1360,8 @@
       "type": "bond",
       "is_money_fund": false,
       "currency": "RUB",
+      "face_value": "1000.00",
+      "maturity_date": "2029-06-14",
       "quantity": "50.000000",
       "avg_price": "950.250000",
       "current_price": "1012.500000",
@@ -1385,6 +1387,8 @@
       "type": "stock",
       "is_money_fund": false,
       "currency": "RUB",
+      "face_value": null,
+      "maturity_date": null,
       "quantity": "100.000000",
       "avg_price": "265.400000",
       "current_price": "310.200000",
@@ -1410,6 +1414,8 @@
       "type": "bond",
       "is_money_fund": false,
       "currency": "RUB",
+      "face_value": "1000.00",
+      "maturity_date": "2029-06-14",
       "quantity": "30.000000",
       "avg_price": "980.000000",
       "current_price": "1012.500000",
@@ -1435,6 +1441,8 @@
       "type": "stock",
       "is_money_fund": false,
       "currency": "RUB",
+      "face_value": null,
+      "maturity_date": null,
       "quantity": "200.000000",
       "avg_price": "130.500000",
       "current_price": "122.400000",
@@ -1460,6 +1468,8 @@
       "type": "stock",
       "is_money_fund": false,
       "currency": "RUB",
+      "face_value": null,
+      "maturity_date": null,
       "quantity": "50.000000",
       "avg_price": "250.100000",
       "current_price": "310.200000",
@@ -1485,6 +1495,8 @@
       "type": "etf",
       "is_money_fund": true,
       "currency": "RUB",
+      "face_value": null,
+      "maturity_date": null,
       "quantity": "400.000000",
       "avg_price": "7.100000",
       "current_price": "7.650000",
@@ -1525,6 +1537,8 @@
       "type": "bond",
       "is_money_fund": false,
       "currency": "RUB",
+      "face_value": "1000.00",
+      "maturity_date": "2029-06-14",
       "quantity": "50.000000",
       "avg_price": "950.250000",
       "current_price": "1012.500000",
@@ -1550,6 +1564,8 @@
       "type": "stock",
       "is_money_fund": false,
       "currency": "RUB",
+      "face_value": null,
+      "maturity_date": null,
       "quantity": "100.000000",
       "avg_price": "265.400000",
       "current_price": "310.200000",
@@ -1575,6 +1591,8 @@
       "type": "etf",
       "is_money_fund": true,
       "currency": "RUB",
+      "face_value": null,
+      "maturity_date": null,
       "quantity": "400.000000",
       "avg_price": "7.100000",
       "current_price": "7.650000",
@@ -1615,6 +1633,8 @@
       "type": "bond",
       "is_money_fund": false,
       "currency": "RUB",
+      "face_value": "1000.00",
+      "maturity_date": "2029-06-14",
       "quantity": "30.000000",
       "avg_price": "980.000000",
       "current_price": "1012.500000",
@@ -1640,6 +1660,8 @@
       "type": "stock",
       "is_money_fund": false,
       "currency": "RUB",
+      "face_value": null,
+      "maturity_date": null,
       "quantity": "200.000000",
       "avg_price": "130.500000",
       "current_price": "122.400000",
@@ -1665,6 +1687,8 @@
       "type": "stock",
       "is_money_fund": false,
       "currency": "RUB",
+      "face_value": null,
+      "maturity_date": null,
       "quantity": "50.000000",
       "avg_price": "250.100000",
       "current_price": "310.200000",

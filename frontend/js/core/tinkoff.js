@@ -1,4 +1,4 @@
-// Тонкий REST-клиент Т-Инвестиций (порт backend/app/tinkoff_client.py).
+// Тонкий REST-клиент Т-Инвестиций.
 // Вызывается напрямую из WebView: API отдаёт CORS, а доверие к сертификату
 // Минцифры настроено в Android network_security_config.xml (только tbank.ru).
 
@@ -76,6 +76,26 @@ export class TinkoffClient {
       "/tinkoff.public.invest.api.contract.v1.OperationsService/GetPortfolio",
       { accountId, currency }
     );
+  }
+
+  // ---------- Справочник инструментов ----------
+
+  /** Основная информация об инструменте (русское название, ISIN, тип). */
+  async getInstrumentBy(figi) {
+    const data = await this._post(
+      "/tinkoff.public.invest.api.contract.v1.InstrumentsService/GetInstrumentBy",
+      { idType: "INSTRUMENT_ID_TYPE_FIGI", id: figi }
+    );
+    return data.instrument || null;
+  }
+
+  /** Информация об облигации: номинал, дата погашения, частота купона. */
+  async getBondBy(figi) {
+    const data = await this._post(
+      "/tinkoff.public.invest.api.contract.v1.InstrumentsService/BondBy",
+      { idType: "INSTRUMENT_ID_TYPE_FIGI", id: figi }
+    );
+    return data.instrument || null;
   }
 
   // ---------- Купоны ----------

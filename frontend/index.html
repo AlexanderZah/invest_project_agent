@@ -84,50 +84,52 @@
 
     <!-- ИНСТРУМЕНТЫ -->
     <section id="tab-instruments" class="tab">
-      <div class="toolbar">
-        <label>Портфель:
-          <select id="inst-account">
-            <option value="">Все</option>
-          </select>
-        </label>
-        <label>Сортировка:
-          <select id="inst-sort">
-            <option value="current_value">Стоимость</option>
-            <option value="ticker">Тикер</option>
-            <option value="type">Тип</option>
-            <option value="quantity">Кол-во</option>
-            <option value="weight_pct">Вес</option>
-            <option value="invested">Вложено</option>
-            <option value="unrealized_pnl">Нереал. P&amp;L</option>
-            <option value="received_income">Получено</option>
-            <option value="forward_income_total">Годовой доход</option>
-            <option value="forward_yield_pct">Fwd Yield</option>
-            <option value="xirr_pct">XIRR</option>
-            <option value="total_pnl">Итого P&amp;L</option>
-          </select>
-        </label>
-        <button type="button" id="inst-sort-dir" class="sort-dir-btn" title="Направление сортировки">↓</button>
+      <div id="inst-list-view">
+        <div class="toolbar">
+          <label>Портфель:
+            <select id="inst-account">
+              <option value="">Все</option>
+            </select>
+          </label>
+          <label>Сортировка:
+            <select id="inst-sort">
+              <option value="current_value">Стоимость</option>
+              <option value="ticker">Тикер</option>
+              <option value="name">Название</option>
+              <option value="type">Тип</option>
+              <option value="quantity">Кол-во</option>
+              <option value="current_price">Цена</option>
+              <option value="weight_pct">Вес</option>
+              <option value="unrealized_pnl_pct">P&amp;L %</option>
+              <option value="forward_income_total">Годовой доход</option>
+            </select>
+          </label>
+          <button type="button" id="inst-sort-dir" class="sort-dir-btn" title="Направление сортировки">↓</button>
+        </div>
+        <div id="inst-summary" class="cards"></div>
+        <div id="inst-weights" class="weights" hidden></div>
+        <div class="table-wrap">
+          <table class="table instruments-table">
+            <thead>
+              <tr>
+                <th class="sortable" data-sort="ticker">Инструмент<span class="sort-arrow"></span></th>
+                <th class="sortable" data-sort="quantity">Кол-во<span class="sort-arrow"></span></th>
+                <th class="sortable" data-sort="current_price">Цена<span class="sort-arrow"></span></th>
+                <th class="sortable" data-sort="current_value">Стоимость<span class="sort-arrow"></span></th>
+                <th class="sortable" data-sort="weight_pct">Вес<span class="sort-arrow"></span></th>
+                <th class="sortable" data-sort="unrealized_pnl_pct">P&amp;L<span class="sort-arrow"></span></th>
+                <th class="sortable" data-sort="forward_income_total">Доход<span class="sort-arrow"></span></th>
+              </tr>
+            </thead>
+            <tbody id="inst-body"></tbody>
+          </table>
+        </div>
       </div>
-      <div id="inst-summary" class="cards"></div>
-      <div class="table-wrap">
-        <table class="table instruments-table">
-          <thead>
-            <tr>
-              <th class="sortable" data-sort="ticker">Тикер<span class="sort-arrow"></span></th>
-              <th class="sortable" data-sort="quantity">Кол-во<span class="sort-arrow"></span></th>
-              <th class="sortable" data-sort="current_value">Стоимость<span class="sort-arrow"></span></th>
-              <th class="sortable" data-sort="weight_pct">Вес<span class="sort-arrow"></span></th>
-              <th class="sortable" data-sort="invested">Вложено<span class="sort-arrow"></span></th>
-              <th class="sortable" data-sort="unrealized_pnl">Нереал. P&amp;L<span class="sort-arrow"></span></th>
-              <th class="sortable" data-sort="received_income">Получено<span class="sort-arrow"></span></th>
-              <th class="sortable" data-sort="forward_income_total">Годовой доход<span class="sort-arrow"></span></th>
-              <th class="sortable" data-sort="forward_yield_pct">Fwd Yield<span class="sort-arrow"></span></th>
-              <th class="sortable" data-sort="xirr_pct">XIRR<span class="sort-arrow"></span></th>
-              <th class="sortable" data-sort="total_pnl">Итого P&amp;L<span class="sort-arrow"></span></th>
-            </tr>
-          </thead>
-          <tbody id="inst-body"></tbody>
-        </table>
+
+      <!-- Карточка инструмента (открывается по тапу на строку) -->
+      <div id="inst-detail-view" hidden>
+        <button type="button" id="inst-back" class="back-btn">← К списку</button>
+        <div id="inst-detail"></div>
       </div>
     </section>
 
@@ -144,6 +146,21 @@
         </label>
       </div>
       <div id="calendar-totals" class="totals"></div>
+      <div class="chart-block" style="margin-bottom: 12px">
+        <div class="chart-header">
+          <h2>Выплаты по месяцам</h2>
+          <div class="chart-legend">
+            <span><i class="dot" style="background: var(--green)"></i>объявлено</span>
+            <span><i class="dot" style="background: var(--yellow)"></i>прогноз</span>
+          </div>
+        </div>
+        <div id="calendar-chart-wrap" class="chart-wrap">
+          <svg id="calendar-chart" class="chart-svg" viewBox="0 0 800 240" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+        <div id="calendar-chart-empty" class="chart-empty" hidden>
+          Нет выплат в выбранном периоде — измените портфель или число месяцев.
+        </div>
+      </div>
       <table class="table">
         <thead>
           <tr>

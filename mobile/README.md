@@ -5,7 +5,7 @@
 и хранятся в IndexedDB внутри WebView.
 
 - Идентификатор: `ru.alexzah.divcash`
-- Версия: 0.1.3 (`versionCode 4`)
+- Версия: 0.1.4 (`versionCode 5`)
 - Иконка: тёмный фон `#0f172a`, акцент `#38bdf8`, монета с ₽
 - minSdk 26 (Android 8.0+), target/compile SDK 37
 
@@ -13,8 +13,9 @@
 
 1. Запушьте изменения в `main` (или запустите workflow вручную: Actions → «Android APK (ДивКэш)» → Run workflow).
 2. Workflow `.github/workflows/android.yml`:
-   - Node 24 → `npm ci` → `npm test` (проверка JS-аналитики против эталона Python и
-     интеграционный тест синхронизации) → `npm run sync` → JDK 21 → Gradle `assembleRelease`.
+   - Node 24 → `npm ci` → `npm test` (сверка JS-аналитики с эталоном из
+     `testdata/export-sample.json` и интеграционный тест синхронизации) → `npm run sync`
+     → JDK 21 → Gradle `assembleRelease`.
 3. Скачайте APK из артефактов запуска: `divcash-latest.apk` (или `divcash-<sha>.apk`).
 
 Локальная сборка (нужен Android SDK + JDK 21):
@@ -41,7 +42,7 @@ cd android && ./gradlew assembleRelease
 cmd.exe /c 'D:\Android\start-emu.bat'   # headless: -no-window -gpu swiftshader_indirect -no-snapshot
 ADB=/mnt/d/Android/Sdk/platform-tools/adb.exe
 $ADB wait-for-device; $ADB shell getprop sys.boot_completed     # ждать 1
-$ADB install -r 'D:\Android\dl\divcash-0.1.3.apk'              # APK берутся из релизов/артефактов CI
+$ADB install -r 'D:\Android\dl\divcash-0.1.4.apk'              # APK берутся из релизов/артефактов CI
 $ADB shell am start -n ru.alexzah.divcash/.MainActivity
 $ADB exec-out screencap -p > shot.png
 $ADB shell dumpsys alarm | grep divcash                         # напоминания о выплатах
@@ -74,10 +75,10 @@ $ADB emu kill                                                   # останов
 frontend/
   app.js                      — UI (один файл, без сборки), транспорт api()
   js/core/
-    db.js                     — IndexedDB (схема = таблицы бэкенда)
+    db.js                     — IndexedDB (локальная БД приложения)
     store.js                  — in-memory снимок для аналитики
-    analytics.js              — порт backend/app/analytics.py 1:1
-    local-api.js              — локальный /api/* (те же контракты, что у FastAPI)
+    analytics.js              — вся аналитика: forward yield, XIRR, календарь, история, прогноз
+    local-api.js              — локальный /api/* (контракты дампа/бэкапа)
     tinkoff.js                — REST-клиент Т-Инвестиций (fetch + ретраи)
     sync.js                   — синхронизация: портфели, выплаты, операции, снапшоты
     tokenStore.js             — токен: Capacitor Preferences / localStorage
@@ -88,9 +89,9 @@ mobile/
   capacitor.config.json       — appId, appName, webDir=www
   scripts/copy-web.mjs        — копирует ../frontend в ./www (npm run build:web)
   scripts/gen-icons.mjs       — генерация иконок/сплэшей (sharp)
-  scripts/verify-analytics.mjs— сверка JS-аналитики с эталоном Python (допуск 0.01)
+  scripts/verify-analytics.mjs— golden-сверка JS-аналитики с эталоном из фикстуры (допуск 0.01)
   scripts/test-sync.mjs       — интеграционный тест синхронизации (fake-indexeddb + мок API)
-  scripts/make-fixture.py     — генератор синтетического дампа /api/export (dev)
+  scripts/make-fixture.mjs    — пересчёт эталона `reference` в фикстуре (npm run fixture)
   testdata/export-sample.json — синтетический дамп + эталон для тестов
   android/                    — нативный проект (Capacitor)
 ```
@@ -121,18 +122,26 @@ mobile/
 
 `npm test` в `mobile/` прогоняет:
 
-1. `verify-analytics.mjs` — берёт JSON в формате `GET /api/export` бэкенда (таблицы +
-   эталонные ответы Python) и сравнивает с JS-расчётами по всем аккаунтам и «всем»:
-   summary, forward yield, XIRR, инструменты, календарь, история, пополнения, калькулятор.
+1. `verify-analytics.mjs` — берёт `testdata/export-sample.json` (дамп в формате
+   `GET /api/export`: синтетические таблицы + замороженный эталон `reference`) и
+   сравнивает с живым JS-расчётом по всем аккаунтам и «всем»: summary, forward yield,
+   XIRR, инструменты, календарь, история, пополнения, калькулятор.
+   Это golden-snapshot-тест: любое изменение аналитики падает, пока эталон не обновлён
+   осознанно — `npm run fixture` (пересчитывает `reference` той же JS-аналитикой;
+   секция `data` не меняется; дата берётся из файла или `--today=YYYY-MM-DD`).
 2. `test-sync.mjs` — полный цикл: мок API Т-Инвестиций → синхронизация → аналитика →
    правки → бэкап → понятные ошибки без токена.
 
-Чтобы проверить на **реальных** данных: на сервере с рабочей БД выполните
-`curl -s http://localhost:8000/api/export > export-real.json`, затем
-`node mobile/scripts/verify-analytics.mjs export-real.json`.
+Чтобы прогнать аналитику на **реальных** данных: выгрузите бэкап из приложения
+(«Настройки → Сохранить бэкап»), затем
+`node mobile/scripts/make-fixture.mjs backup.json && node mobile/scripts/verify-analytics.mjs backup.json`.
+Первый шаг посчитает секцию `reference` по этому же файлу, второй — проверит, что
+аналитика отрабатывает на реальных данных без падений и даёт те же значения при
+повторном запуске.
 
 ## Бэкап
 
 IndexedDB стирается при удалении приложения. В «Настройках» есть «Сохранить бэкап»
 (файл `divcash-backup-YYYYMMDD.json` через «Поделиться») и «Загрузить бэкап…».
-Формат совместим с `GET /api/export` серверного бэкенда (секция `data`).
+Формат — дамп в стиле прежнего `GET /api/export` (секция `data`), его же понимает
+`make-fixture.mjs`.

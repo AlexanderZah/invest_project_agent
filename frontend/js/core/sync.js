@@ -1,5 +1,5 @@
-// Синхронизация с Т-Инвестициями на устройстве.
-// Порт backend/app/sync.py, sync_payments.py, snapshots.py на IndexedDB.
+// Синхронизация с Т-Инвестициями на устройстве (единственная реализация).
+// Портфели, операции, выплаты, снапшоты, обогащение справочника — поверх IndexedDB.
 
 import * as db from "./db.js";
 import { createStore } from "./store.js";
@@ -114,6 +114,55 @@ async function upsertInstrument(pos) {
   return inst;
 }
 
+/**
+ * Дополняет справочник инструмента тем, чего нет в ответе GetPortfolio:
+ * русское название (в портфеле API отдаёт только тикер), а для облигаций —
+ * номинал и дату погашения. Запросы идут только если данных ещё нет,
+ * ошибки не валят синхронизацию (остаётся тикер).
+ */
+async function enrichInstrument(client, inst) {
+  const patch = {};
+  const hasHumanName = inst.name && inst.name !== inst.ticker && inst.name !== inst.figi;
+
+  if (!hasHumanName) {
+    try {
+      const info = await client.getInstrumentBy(inst.figi);
+      if (info) {
+        if (info.name) patch.name = info.name;
+        if (info.isin && !inst.isin) patch.isin = info.isin;
+        if (info.instrumentType && inst.type === "other") {
+          patch.type = mapInstrumentType(info.instrumentType);
+        }
+      }
+    } catch (e) {
+      console.warn("Справочник инструмента", inst.ticker, e);
+    }
+    await sleep(30);
+  }
+
+  const type = patch.type || inst.type;
+  if (type === "bond" && (inst.face_value === null || inst.face_value === undefined || !inst.maturity_date)) {
+    try {
+      const bond = await client.getBondBy(inst.figi);
+      if (bond) {
+        const faceValue = toNumber(bond.nominal, 0);
+        if (faceValue > 0) patch.face_value = faceValue;
+        const maturity = dateOfDatetime(bond.maturityDate);
+        if (maturity) patch.maturity_date = maturity;
+      }
+    } catch (e) {
+      console.warn("Справочник облигации", inst.ticker, e);
+    }
+    await sleep(30);
+  }
+
+  if (!Object.keys(patch).length) return inst;
+
+  const updated = { ...inst, ...patch };
+  await db.put("instruments", updated);
+  return updated;
+}
+
 async function upsertPosition(accountPk, instrumentPk, pos) {
   const qty = toNumber(pos.quantity);
   const avg = toNumber(pos.averagePositionPrice);
@@ -161,7 +210,7 @@ export async function syncPortfolios() {
 
     for (const pos of positions) {
       if (!pos.figi) continue;
-      const inst = await upsertInstrument(pos);
+      const inst = await enrichInstrument(client, await upsertInstrument(pos));
       stats.instruments += 1;
       await upsertPosition(acc.id, inst.id, pos);
       seenInstrumentIds.add(inst.id);
