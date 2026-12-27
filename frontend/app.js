@@ -6,6 +6,10 @@
 import { localApiRequest, isLocalMode, seedDefaults } from "./js/core/local-api.js";
 import { getToken, setToken, clearToken, getTokenTail } from "./js/core/tokenStore.js";
 import { getMeta } from "./js/core/db.js";
+import {
+  areNotificationsEnabled,
+  schedulePayoutNotifications,
+} from "./js/core/notifications.js";
 
 const API = "";
 
@@ -906,6 +910,10 @@ async function runSync() {
     }
 
     await refreshLastSync();
+    if (!errors.length) {
+      // Напоминания о выплатах планируем после успешного обновления данных
+      schedulePayoutNotifications().catch(() => {});
+    }
     await loadSummary();
     await loadAccountsIntoSelects();
     await loadChart();
@@ -963,6 +971,15 @@ ready.finally(() => {
   refreshLastSync();
   loadSummary();
   loadAccountsIntoSelects().then(() => loadChart());
+
+  if (isLocalMode()) {
+    // Если пользователь уже разрешил уведомления — перепланируем на старте
+    areNotificationsEnabled()
+      .then((ok) => {
+        if (ok) schedulePayoutNotifications().catch(() => {});
+      })
+      .catch(() => {});
+  }
 });
 
 // Deep-link: /?tab=instruments открывает нужную вкладку
