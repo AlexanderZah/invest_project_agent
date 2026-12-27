@@ -198,6 +198,17 @@
 
       <h2>Типы счетов</h2>
       <div id="account-settings"></div>
+
+      <h2>Резервная копия</h2>
+      <p class="muted-small">
+        Данные хранятся только на этом устройстве. При удалении приложения они
+        пропадут — периодически сохраняйте бэкап.
+      </p>
+      <div class="toolbar">
+        <button type="button" id="backup-export" class="primary">Сохранить бэкап</button>
+        <button type="button" id="backup-import-btn">Загрузить бэкап…</button>
+      </div>
+      <input type="file" id="backup-import" accept="application/json,.json" hidden />
     </section>
   </main>
 

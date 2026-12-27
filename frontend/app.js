@@ -10,6 +10,7 @@ import {
   areNotificationsEnabled,
   schedulePayoutNotifications,
 } from "./js/core/notifications.js";
+import { downloadBackup, restoreBackupFromFile } from "./js/core/backup.js";
 
 const API = "";
 
@@ -863,6 +864,44 @@ document.getElementById("token-clear").addEventListener("click", async () => {
   toast("Токен удалён");
   updateOnboarding();
   loadSettings();
+});
+
+// ---------- Резервная копия ----------
+
+document.getElementById("backup-export").addEventListener("click", async () => {
+  try {
+    const res = await downloadBackup();
+    toast(`Бэкап: ${res.name}`, 4000);
+  } catch (e) {
+    toast("Ошибка бэкапа: " + e.message, 5000);
+  }
+});
+
+document.getElementById("backup-import-btn").addEventListener("click", () => {
+  document.getElementById("backup-import").click();
+});
+
+document.getElementById("backup-import").addEventListener("change", async (e) => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    await restoreBackupFromFile(file);
+    toast("Бэкап загружен");
+    await refreshLastSync();
+    await loadSummary();
+    await loadAccountsIntoSelects();
+    await loadChart();
+    const active = document.querySelector(".tabs button.active");
+    if (active) {
+      const t = active.dataset.tab;
+      if (t === "instruments") loadInstruments();
+      if (t === "calendar") loadCalendar();
+      if (t === "settings") loadSettings();
+    }
+  } catch (err) {
+    toast("Ошибка импорта: " + err.message, 6000);
+  }
 });
 
 // ---------- Кнопка синхронизации ----------
