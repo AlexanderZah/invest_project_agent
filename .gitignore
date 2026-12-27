@@ -1,2 +1,6 @@
 .env
 certs
+
+# Capacitor / mobile
+mobile/node_modules/
+mobile/www/

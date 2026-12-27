@@ -1,0 +1,22 @@
+{
+  "name": "divcash-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ДивКэш — локальное Android-приложение (Capacitor) поверх фронтенда в ../frontend",
+  "scripts": {
+    "build:web": "node scripts/copy-web.mjs",
+    "sync": "npm run build:web && cap sync android",
+    "icons": "node scripts/gen-icons.mjs",
+    "verify:analytics": "node scripts/verify-analytics.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/local-notifications": "^9.0.1",
+    "@capacitor/preferences": "^9.0.3"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.6"
+  }
+}

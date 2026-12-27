@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        API Т-Инвестиций (invest-public-api.tbank.ru) подписан сертификатом
+        «Русского доверенного корня» (Минцифры), которого нет в системном
+        хранилище Android. Доверяем этому корню ТОЧЕЧНО и только для домена
+        tbank.ru — остальной трафик приложения проверяется как обычно.
+    -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">tbank.ru</domain>
+        <trust-anchors>
+            <certificates src="@raw/russian_trusted_ca_bundle" />
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

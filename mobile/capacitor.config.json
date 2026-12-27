@@ -1,0 +1,15 @@
+{
+  "appId": "ru.alexzah.divcash",
+  "appName": "ДивКэш",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0f172a"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_divcash",
+      "iconColor": "#38bdf8"
+    }
+  }
+}

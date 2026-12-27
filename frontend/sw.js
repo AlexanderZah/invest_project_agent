@@ -1,7 +1,15 @@
 // Service worker: API — всегда из сети, статику берём из сети (чтобы обновления
 // интерфейса приезжали сразу), а кэш используем только как офлайн-фолбэк.
-const CACHE = "snowball-v3";
-const STATIC = ["/", "/index.html", "/style.css", "/app.js", "/manifest.json"];
+const CACHE = "divcash-v1";
+const STATIC = [
+  "/",
+  "/index.html",
+  "/style.css",
+  "/app.js",
+  "/manifest.json",
+  "/icons/icon-192.png",
+  "/icons/favicon-32.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
