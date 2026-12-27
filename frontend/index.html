@@ -156,6 +156,16 @@
 
     <!-- НАСТРОЙКИ -->
     <section id="tab-settings" class="tab">
+      <h2>Токен Т-Инвестиций</h2>
+      <form id="token-form" class="form">
+        <label>Токен (только для чтения):
+          <input id="token-input" type="password" autocomplete="off" placeholder="t..…" />
+        </label>
+        <button type="submit" class="primary">Сохранить токен</button>
+      </form>
+      <p id="token-status" class="muted-small"></p>
+      <button type="button" id="token-clear">Удалить токен</button>
+
       <h2>Денежный фонд</h2>
       <form id="mf-form" class="form">
         <label>Ставка, % годовых:
@@ -171,6 +181,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="/app.js"></script>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

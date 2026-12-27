@@ -1,0 +1,492 @@
+// Синхронизация с Т-Инвестициями на устройстве.
+// Порт backend/app/sync.py, sync_payments.py, snapshots.py на IndexedDB.
+
+import * as db from "./db.js";
+import { createStore } from "./store.js";
+import { TinkoffClient } from "./tinkoff.js";
+import { getToken } from "./tokenStore.js";
+import { todayStr, dateOfDatetime } from "./dates.js";
+import { seedDefaults } from "./local-api.js";
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** MoneyValue {currency, units, nano} или число -> Number. */
+export function toNumber(value, def = 0) {
+  if (value === null || value === undefined) return def;
+  if (typeof value === "object") {
+    const units = Number(value.units || 0);
+    const nano = Number(value.nano || 0);
+    return units + nano / 1_000_000_000;
+  }
+  const n = Number(value);
+  return Number.isFinite(n) ? n : def;
+}
+
+function currencyOf(moneyValue, def = "RUB") {
+  if (moneyValue && typeof moneyValue === "object" && moneyValue.currency) {
+    return String(moneyValue.currency).toUpperCase();
+  }
+  return def;
+}
+
+/** "2024-05-01T10:00:00Z" -> ISO-строка или null. */
+function parseDateTime(value) {
+  if (!value) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
+
+function mapInstrumentType(apiType) {
+  const map = {
+    share: "stock",
+    bond: "bond",
+    etf: "etf",
+    currency: "currency",
+    futures: "other",
+    option: "other",
+  };
+  return map[String(apiType || "").toLowerCase()] || "other";
+}
+
+const OP_TYPE_MAP = {
+  OPERATION_TYPE_BUY: "buy",
+  OPERATION_TYPE_BUY_CARD: "buy",
+  OPERATION_TYPE_BUY_MARGIN: "buy",
+  OPERATION_TYPE_SELL: "sell",
+  OPERATION_TYPE_SELL_CARD: "sell",
+  OPERATION_TYPE_SELL_MARGIN: "sell",
+  OPERATION_TYPE_DIVIDEND: "dividend",
+  OPERATION_TYPE_COUPON: "coupon",
+  OPERATION_TYPE_TAX: "tax",
+  OPERATION_TYPE_INPUT: "deposit",
+  OPERATION_TYPE_OUTPUT: "withdrawal",
+  OPERATION_TYPE_BOND_REPAYMENT_FULL: "amortization",
+  OPERATION_TYPE_BOND_REPAYMENT_PART: "amortization",
+};
+
+async function makeClient() {
+  const token = await getToken();
+  if (!token) {
+    throw new Error("Токен Т-Инвестиций не задан — добавьте его в настройках");
+  }
+  return new TinkoffClient(token);
+}
+
+// ============================================================
+//  ПОРТФЕЛИ
+// ============================================================
+
+async function upsertAccount(apiAccount) {
+  const existing = await db.getOneByIndex("accounts", "account_id", apiAccount.id);
+  if (existing) return existing;
+
+  const isIis = String(apiAccount.type || "").includes("IIS");
+  const acc = {
+    broker: "t_investments",
+    account_id: apiAccount.id,
+    account_type: isIis ? "iis" : "regular",
+    name: `Счёт ${apiAccount.id}`,
+    currency: "RUB",
+    iis_type: null,
+    opened_at: dateOfDatetime(apiAccount.openedDate),
+    is_active: true,
+  };
+  acc.id = await db.put("accounts", acc);
+  return acc;
+}
+
+async function upsertInstrument(pos) {
+  const figi = pos.figi;
+  if (!figi) throw new Error("Позиция без figi");
+  const existing = await db.getOneByIndex("instruments", "figi", figi);
+  if (existing) return existing;
+
+  const inst = {
+    figi,
+    ticker: pos.ticker || figi,
+    isin: pos.isin || null,
+    name: pos.ticker || figi,
+    type: mapInstrumentType(pos.instrumentType),
+    currency: pos.currency || "RUB",
+  };
+  inst.id = await db.put("instruments", inst);
+  return inst;
+}
+
+async function upsertPosition(accountPk, instrumentPk, pos) {
+  const qty = toNumber(pos.quantity);
+  const avg = toNumber(pos.averagePositionPrice);
+  const currentPrice = toNumber(pos.currentPrice);
+  const currentValue = toNumber(pos.currentNkd) + qty * currentPrice;
+  const currency = pos.currency || "RUB";
+
+  const rows = await db.getByIndex("positions", "account_id", accountPk);
+  const row = rows.find((p) => p.instrument_id === instrumentPk);
+  if (!row) {
+    await db.put("positions", {
+      account_id: accountPk,
+      instrument_id: instrumentPk,
+      quantity: qty,
+      avg_price: avg,
+      current_price: currentPrice,
+      current_value: currentValue,
+      currency,
+    });
+  } else {
+    await db.put("positions", {
+      ...row,
+      quantity: qty,
+      avg_price: avg,
+      current_price: currentPrice,
+      current_value: currentValue,
+      currency,
+    });
+  }
+}
+
+export async function syncPortfolios() {
+  const client = await makeClient();
+  const stats = { accounts: 0, instruments: 0, positions: 0 };
+
+  const apiAccounts = await client.getAccounts();
+
+  for (const apiAcc of apiAccounts) {
+    const acc = await upsertAccount(apiAcc);
+    stats.accounts += 1;
+
+    const portfolio = await client.getPortfolio(apiAcc.id);
+    const positions = portfolio.positions || [];
+    const seenInstrumentIds = new Set();
+
+    for (const pos of positions) {
+      if (!pos.figi) continue;
+      const inst = await upsertInstrument(pos);
+      stats.instruments += 1;
+      await upsertPosition(acc.id, inst.id, pos);
+      seenInstrumentIds.add(inst.id);
+      stats.positions += 1;
+    }
+
+    // Проданные полностью бумаги API больше не возвращает — обнуляем
+    // количество, чтобы аналитика не показывала «фантомные» позиции.
+    const existing = await db.getByIndex("positions", "account_id", acc.id);
+    for (const row of existing) {
+      if (seenInstrumentIds.has(row.instrument_id)) continue;
+      if (row.quantity === 0 && row.current_value === 0) continue;
+      await db.put("positions", { ...row, quantity: 0, current_value: 0 });
+    }
+  }
+
+  await db.setMeta("last_sync_portfolios", new Date().toISOString());
+  return stats;
+}
+
+// ============================================================
+//  ИСТОРИЯ ОПЕРАЦИЙ
+// ============================================================
+
+export async function syncTrades() {
+  const client = await makeClient();
+  const stats = { accounts: 0, operations: 0, inserted: 0, skipped: 0 };
+
+  const accounts = (await db.getAll("accounts")).filter((a) => a.is_active !== false);
+  const instruments = await db.getAll("instruments");
+  const byFigi = new Map(instruments.filter((i) => i.figi).map((i) => [i.figi, i]));
+
+  for (const acc of accounts) {
+    let operations;
+    try {
+      operations = await client.getOperationsByCursor(acc.account_id);
+    } catch (e) {
+      console.warn("Операции", acc.account_id, e);
+      continue;
+    }
+
+    stats.accounts += 1;
+
+    const existing = await db.getByIndex("trades", "account_id", acc.id);
+    const existingIds = new Set(existing.filter((t) => t.external_id).map((t) => t.external_id));
+
+    const toAdd = [];
+    for (const op of operations) {
+      if (op.state !== "OPERATION_STATE_EXECUTED") {
+        stats.skipped += 1;
+        continue;
+      }
+
+      const opType = OP_TYPE_MAP[op.type || ""];
+      if (!opType) {
+        stats.skipped += 1;
+        continue;
+      }
+
+      const extId = op.id;
+      if (!extId || existingIds.has(extId)) {
+        stats.skipped += 1;
+        continue;
+      }
+
+      const executedAt = parseDateTime(op.date);
+      if (!executedAt) {
+        stats.skipped += 1;
+        continue;
+      }
+
+      const payment = op.payment || {};
+      const amount = toNumber(payment);
+      const currency = currencyOf(payment);
+
+      const qty = op.quantity ? toNumber(op.quantity) : null;
+      const price = op.price ? toNumber(op.price) : null;
+
+      const figi = op.figi;
+      const inst = figi ? byFigi.get(figi) : null;
+
+      toAdd.push({
+        account_id: acc.id,
+        instrument_id: inst ? inst.id : null,
+        trade_type: opType,
+        quantity: qty,
+        price,
+        amount,
+        currency,
+        executed_at: executedAt,
+        external_id: extId,
+        note: null,
+      });
+      existingIds.add(extId);
+      stats.inserted += 1;
+      stats.operations += 1;
+    }
+
+    if (toAdd.length) await db.putMany("trades", toAdd);
+  }
+
+  await db.setMeta("last_sync_trades", new Date().toISOString());
+  return stats;
+}
+
+// ============================================================
+//  ВЫПЛАТЫ (КУПОНЫ И ДИВИДЕНДЫ)
+// ============================================================
+
+async function upsertCoupon(instrumentId, coupon, today) {
+  const couponDate = dateOfDatetime(coupon.couponDate);
+  if (!couponDate) return;
+
+  const amount = toNumber(coupon.payOneBond);
+  if (amount <= 0) return;
+
+  const periodRaw = coupon.couponNumber;
+  const period = periodRaw === null || periodRaw === undefined || periodRaw === "" ? null : Number(periodRaw);
+
+  const rows = await db.getByIndex("bond_coupons", "instrument_id", instrumentId);
+  const row = rows.find((c) => c.coupon_date === couponDate && (c.period ?? null) === period);
+
+  const status = couponDate < today ? "paid" : "declared";
+  const currency = currencyOf(coupon.payOneBond);
+
+  if (!row) {
+    await db.put("bond_coupons", {
+      instrument_id: instrumentId,
+      coupon_date: couponDate,
+      amount_per_bond: amount,
+      currency,
+      status,
+      period,
+      source: "t_investments_api",
+    });
+  } else {
+    const updated = { ...row, amount_per_bond: amount };
+    if (row.status !== "paid") updated.status = status;
+    await db.put("bond_coupons", updated);
+  }
+}
+
+async function upsertDividend(instrumentId, div, today) {
+  const recordDate = dateOfDatetime(div.recordDate);
+  if (!recordDate) return;
+
+  const amount = toNumber(div.dividendNet);
+  if (amount <= 0) return;
+
+  const paymentDate = dateOfDatetime(div.paymentDate);
+  const exDate = dateOfDatetime(div.lastBuyDate);
+
+  const rows = await db.getByIndex("dividends", "instrument_id", instrumentId);
+  const row = rows.find((d) => d.record_date === recordDate);
+
+  const status = paymentDate && paymentDate < today ? "paid" : "declared";
+  const currency = currencyOf(div.dividendNet);
+
+  if (!row) {
+    await db.put("dividends", {
+      instrument_id: instrumentId,
+      ex_date: exDate,
+      record_date: recordDate,
+      payment_date: paymentDate,
+      amount_per_share: amount,
+      currency,
+      status,
+      source: "t_investments_api",
+    });
+  } else {
+    const updated = { ...row, amount_per_share: amount, payment_date: paymentDate };
+    if (row.status !== "paid") updated.status = status;
+    await db.put("dividends", updated);
+  }
+}
+
+export async function syncPayments({ lookbackDays = 365, lookaheadDays = 365 } = {}) {
+  const client = await makeClient();
+  const stats = { bonds: 0, stocks: 0, coupons: 0, dividends: 0 };
+
+  const today = todayStr();
+  const now = Date.now();
+  const fromDt = new Date(now - lookbackDays * 86400000);
+  const toDt = new Date(now + lookaheadDays * 86400000);
+
+  const instruments = await db.getAll("instruments");
+  const positions = await db.getAll("positions");
+  const heldIds = new Set(positions.map((p) => p.instrument_id));
+  const relevant = instruments.filter((i) => heldIds.has(i.id) && i.figi);
+
+  for (const inst of relevant) {
+    if (inst.type === "bond") {
+      let events;
+      try {
+        events = await client.getBondCoupons(inst.figi, fromDt, toDt);
+      } catch (e) {
+        console.warn("Купоны", inst.ticker, e);
+        continue;
+      }
+      stats.bonds += 1;
+      for (const ev of events) {
+        await upsertCoupon(inst.id, ev, today);
+        stats.coupons += 1;
+      }
+      await sleep(30);
+    } else if (inst.type === "stock" || inst.type === "etf") {
+      let events;
+      try {
+        events = await client.getDividends(inst.figi, fromDt, toDt);
+      } catch (e) {
+        console.warn("Дивиденды", inst.ticker, e);
+        continue;
+      }
+      stats.stocks += 1;
+      for (const ev of events) {
+        await upsertDividend(inst.id, ev, today);
+        stats.dividends += 1;
+      }
+      await sleep(30);
+    }
+  }
+
+  await db.setMeta("last_sync_payments", new Date().toISOString());
+  return stats;
+}
+
+// ============================================================
+//  СНАПШОТЫ ПОРТФЕЛЯ
+// ============================================================
+
+export async function takeSnapshots(snapshotDate = todayStr()) {
+  const store = createStore({
+    accounts: await db.getAll("accounts"),
+    instruments: await db.getAll("instruments"),
+    positions: await db.getAll("positions"),
+    portfolio_snapshots: await db.getAll("portfolio_snapshots"),
+  });
+
+  const stats = { accounts: 0, created: 0, updated: 0 };
+  const accounts = store.accounts.filter((a) => a.is_active !== false);
+
+  for (const acc of accounts) {
+    let totalValue = 0;
+    let invested = 0;
+
+    for (const pos of store.positions) {
+      if (pos.account_id !== acc.id || pos.quantity <= 0) continue;
+      const inst = store.instrumentsById.get(pos.instrument_id);
+      if (!inst) continue;
+      const value =
+        pos.current_value !== null
+          ? pos.current_value
+          : pos.quantity * (pos.current_price || 0);
+      totalValue += value;
+      invested += pos.quantity * pos.avg_price;
+    }
+
+    const existing = store.snapshots.find(
+      (s) => s.account_id === acc.id && s.snapshot_date === snapshotDate
+    );
+    if (!existing) {
+      await db.put("portfolio_snapshots", {
+        account_id: acc.id,
+        snapshot_date: snapshotDate,
+        total_value: totalValue,
+        invested_amount: invested,
+        currency: acc.currency || "RUB",
+      });
+      stats.created += 1;
+    } else {
+      await db.put("portfolio_snapshots", {
+        ...existing,
+        total_value: totalValue,
+        invested_amount: invested,
+      });
+      stats.updated += 1;
+    }
+    stats.accounts += 1;
+  }
+
+  return stats;
+}
+
+// ============================================================
+//  ОБЩИЙ ЗАПУСК
+// ============================================================
+
+export async function syncAll() {
+  const token = await getToken();
+  if (!token) {
+    throw new Error("Токен Т-Инвестиций не задан — добавьте его в настройках");
+  }
+
+  await seedDefaults();
+
+  const result = {};
+  const stages = [
+    ["portfolios", syncPortfolios],
+    ["payments", syncPayments],
+    ["trades", syncTrades],
+  ];
+
+  for (const [name, fn] of stages) {
+    try {
+      result[name] = await fn();
+    } catch (e) {
+      result[`${name}_error`] = String((e && e.message) || e);
+    }
+  }
+
+  try {
+    result.snapshots = await takeSnapshots();
+  } catch (e) {
+    result.snapshots_error = String((e && e.message) || e);
+  }
+
+  const hasErrors = Object.keys(result).some((k) => k.endsWith("_error"));
+  if (!hasErrors) {
+    await db.setMeta("last_sync", new Date().toISOString());
+  }
+
+  return result;
+}
+
+/** Только операции + снапшоты (лёгкая досинхронизация). */
+export async function syncTradesOnly() {
+  return syncTrades();
+}

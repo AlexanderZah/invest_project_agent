@@ -7,7 +7,9 @@
     "build:web": "node scripts/copy-web.mjs",
     "sync": "npm run build:web && cap sync android",
     "icons": "node scripts/gen-icons.mjs",
-    "verify:analytics": "node scripts/verify-analytics.mjs"
+    "verify:analytics": "node scripts/verify-analytics.mjs",
+    "test:sync": "node scripts/test-sync.mjs",
+    "test": "npm run verify:analytics && npm run test:sync"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.1",
@@ -17,6 +19,7 @@
     "@capacitor/preferences": "^9.0.3"
   },
   "devDependencies": {
+    "fake-indexeddb": "^6.2.9",
     "sharp": "^0.35.6"
   }
 }

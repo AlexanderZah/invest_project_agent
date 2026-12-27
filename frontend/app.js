@@ -1,10 +1,17 @@
-// Простой одностраничник без сборки. Все запросы — к тому же origin.
+// Простой одностраничник без сборки.
+// В браузере (PWA на сервере) запросы идут к тому же origin (/api/*).
+// В нативном приложении «ДивКэш» (Capacitor) те же вызовы обслуживает
+// локальный API поверх IndexedDB (frontend/js/core/local-api.js).
+
+import { localApiRequest, isLocalMode, seedDefaults } from "./js/core/local-api.js";
+import { getToken, setToken, clearToken, getTokenTail } from "./js/core/tokenStore.js";
 
 const API = "";
 
-// ---------- Утилиты ----------
-
 async function api(path, options = {}) {
+  if (isLocalMode()) {
+    return localApiRequest(path, options);
+  }
   const res = await fetch(API + path, {
     headers: { "Content-Type": "application/json" },
     ...options,
@@ -758,6 +765,15 @@ document.getElementById("calc-form").addEventListener("submit", async (e) => {
 
 async function loadSettings() {
   try {
+    const token = await getToken();
+    const tail = await getTokenTail();
+    const statusEl = document.getElementById("token-status");
+    if (statusEl) {
+      statusEl.textContent = token
+        ? `Токен сохранён (…${tail || "****"})`
+        : "Токен не задан — без него синхронизация недоступна";
+    }
+
     const mf = await api("/api/assumptions/money-fund");
     document.getElementById("mf-rate").value = mf.yield_rate;
 
@@ -820,6 +836,28 @@ document.getElementById("mf-form").addEventListener("submit", async (e) => {
   }
 });
 
+// ---------- Токен Т-Инвестиций ----------
+
+document.getElementById("token-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("token-input");
+  const value = input.value.trim();
+  if (!value) {
+    toast("Вставьте токен");
+    return;
+  }
+  await setToken(value);
+  input.value = "";
+  toast("Токен сохранён");
+  loadSettings();
+});
+
+document.getElementById("token-clear").addEventListener("click", async () => {
+  await clearToken();
+  toast("Токен удалён");
+  loadSettings();
+});
+
 // ---------- Кнопка синхронизации ----------
 
 document.getElementById("btn-refresh").addEventListener("click", async () => {
@@ -851,15 +889,20 @@ document.getElementById("btn-refresh").addEventListener("click", async () => {
 
 // ---------- Инициализация ----------
 
-loadSummary();
 initInstrumentsSorting();
-loadAccountsIntoSelects().then(() => loadChart());
+
+const ready = isLocalMode() ? seedDefaults().catch(() => {}) : Promise.resolve();
+
+ready.finally(() => {
+  loadSummary();
+  loadAccountsIntoSelects().then(() => loadChart());
+});
 
 // Deep-link: /?tab=instruments открывает нужную вкладку
 const requestedTab = new URLSearchParams(location.search).get("tab");
 if (requestedTab) activateTab(requestedTab);
 
-if ("serviceWorker" in navigator) {
+if ("serviceWorker" in navigator && !isLocalMode()) {
   navigator.serviceWorker
     .register("/sw.js", { updateViaCache: "none" })
     .then((reg) => reg.update().catch(() => {}))

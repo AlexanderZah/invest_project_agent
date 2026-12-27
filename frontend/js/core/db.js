@@ -1,0 +1,191 @@
+// Обёртка над IndexedDB. Схема повторяет таблицы бэкенда (tables.sql),
+// чтобы порт аналитики был 1:1.
+//
+// Все данные живут только на устройстве. При удалении приложения
+// IndexedDB стирается — поэтому в приложении есть экспорт/импорт бэкапа.
+
+const DB_NAME = "divcash";
+const DB_VERSION = 1;
+
+export const STORES = [
+  "meta",
+  "accounts",
+  "instruments",
+  "positions",
+  "trades",
+  "portfolio_snapshots",
+  "bond_coupons",
+  "dividends",
+  "forecast_assumptions",
+];
+
+let dbPromise = null;
+
+export function openDb() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+
+      const ensureStore = (name, options) =>
+        db.objectStoreNames.contains(name)
+          ? db.transaction(name, "readwrite").objectStore(name)
+          : db.createObjectStore(name, options);
+
+      ensureStore("meta", { keyPath: "key" });
+
+      const accounts = ensureStore("accounts", { keyPath: "id", autoIncrement: true });
+      if (!accounts.indexNames.contains("account_id")) {
+        accounts.createIndex("account_id", "account_id", { unique: true });
+      }
+
+      const instruments = ensureStore("instruments", { keyPath: "id", autoIncrement: true });
+      if (!instruments.indexNames.contains("figi")) {
+        instruments.createIndex("figi", "figi", { unique: false });
+      }
+
+      const positions = ensureStore("positions", { keyPath: "id", autoIncrement: true });
+      if (!positions.indexNames.contains("account_id")) {
+        positions.createIndex("account_id", "account_id", { unique: false });
+      }
+      if (!positions.indexNames.contains("instrument_id")) {
+        positions.createIndex("instrument_id", "instrument_id", { unique: false });
+      }
+
+      const trades = ensureStore("trades", { keyPath: "id", autoIncrement: true });
+      if (!trades.indexNames.contains("external_id")) {
+        trades.createIndex("external_id", "external_id", { unique: false });
+      }
+      if (!trades.indexNames.contains("account_id")) {
+        trades.createIndex("account_id", "account_id", { unique: false });
+      }
+      if (!trades.indexNames.contains("instrument_id")) {
+        trades.createIndex("instrument_id", "instrument_id", { unique: false });
+      }
+      if (!trades.indexNames.contains("executed_at")) {
+        trades.createIndex("executed_at", "executed_at", { unique: false });
+      }
+
+      const snaps = ensureStore("portfolio_snapshots", { keyPath: "id", autoIncrement: true });
+      if (!snaps.indexNames.contains("account_id")) {
+        snaps.createIndex("account_id", "account_id", { unique: false });
+      }
+
+      const coupons = ensureStore("bond_coupons", { keyPath: "id", autoIncrement: true });
+      if (!coupons.indexNames.contains("instrument_id")) {
+        coupons.createIndex("instrument_id", "instrument_id", { unique: false });
+      }
+
+      const dividends = ensureStore("dividends", { keyPath: "id", autoIncrement: true });
+      if (!dividends.indexNames.contains("instrument_id")) {
+        dividends.createIndex("instrument_id", "instrument_id", { unique: false });
+      }
+
+      ensureStore("forecast_assumptions", { keyPath: "id", autoIncrement: true });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbPromise;
+}
+
+function wrapReq(req) {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/** Выполнить произвольную операцию в одной транзакции. */
+export async function withTx(storeNames, mode, fn) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeNames, mode);
+    let result;
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("transaction aborted"));
+    Promise.resolve()
+      .then(() => fn(tx))
+      .then((r) => {
+        result = r;
+      })
+      .catch((err) => {
+        try {
+          tx.abort();
+        } catch (e) {
+          // уже завершена
+        }
+        reject(err);
+      });
+  });
+}
+
+export async function getAll(store) {
+  const db = await openDb();
+  return wrapReq(db.transaction(store, "readonly").objectStore(store).getAll());
+}
+
+export async function getOne(store, id) {
+  const db = await openDb();
+  return wrapReq(db.transaction(store, "readonly").objectStore(store).get(id));
+}
+
+export async function getByIndex(store, indexName, value) {
+  const db = await openDb();
+  return wrapReq(
+    db.transaction(store, "readonly").objectStore(store).index(indexName).getAll(value)
+  );
+}
+
+export async function getOneByIndex(store, indexName, value) {
+  const rows = await getByIndex(store, indexName, value);
+  return rows.length ? rows[0] : undefined;
+}
+
+export async function put(store, obj) {
+  const db = await openDb();
+  const rw = db.transaction(store, "readwrite").objectStore(store);
+  return wrapReq(rw.put(obj));
+}
+
+export async function putMany(store, objs) {
+  if (!objs || !objs.length) return;
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, "readwrite");
+    const rw = tx.objectStore(store);
+    for (const o of objs) rw.put(o);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function del(store, id) {
+  const db = await openDb();
+  return wrapReq(db.transaction(store, "readwrite").objectStore(store).delete(id));
+}
+
+export async function clearStore(store) {
+  const db = await openDb();
+  return wrapReq(db.transaction(store, "readwrite").objectStore(store).clear());
+}
+
+export async function getMeta(key, defaultValue = null) {
+  const row = await getOne("meta", key);
+  return row ? row.value : defaultValue;
+}
+
+export async function setMeta(key, value) {
+  await put("meta", { key, value });
+}
+
+/** Полный дамп всех таблиц (для экспорта/бэкапа). */
+export async function dumpAll() {
+  const out = {};
+  for (const name of STORES) {
+    out[name] = await getAll(name);
+  }
+  return out;
+}

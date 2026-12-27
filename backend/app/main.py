@@ -1,5 +1,6 @@
 """Точка входа FastAPI."""
 from contextlib import asynccontextmanager
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -26,7 +27,10 @@ from .models import (
     BondCoupon,
     Dividend,
     ForecastAssumption,
+    Instrument,
+    PortfolioSnapshot,
     Position,
+    Trade,
 )
 from .scheduler import start_scheduler, stop_scheduler
 from .snapshots import take_snapshots
@@ -381,6 +385,84 @@ def set_money_fund_rate(body: dict, db: Session = Depends(get_db)) -> dict:
         row.yield_rate = rate
     db.commit()
     return {"yield_rate": str(rate)}
+
+
+# ---------- Экспорт данных (бэкап + эталон для верификации JS-аналитики) ----------
+
+def _row_to_dict(obj) -> dict:
+    out: dict = {}
+    for col in obj.__table__.columns:
+        v = getattr(obj, col.name)
+        if isinstance(v, Decimal):
+            out[col.name] = str(v)
+        elif isinstance(v, (datetime, date)):
+            out[col.name] = v.isoformat()
+        else:
+            out[col.name] = v
+    return out
+
+
+def _analytics_reference(db: Session) -> dict:
+    """Эталонные ответы Python-аналитики для всех аккаунтов и для 'всех'.
+
+    mobile/scripts/verify-analytics.mjs прогоняет те же расчёты на JS
+    и сравнивает числа (допуск 0.01).
+    """
+    accounts = db.scalars(select(Account).order_by(Account.id)).all()
+    acc_ids: list[int | None] = [None] + [a.id for a in accounts]
+
+    def per_account(fn) -> dict:
+        return {("all" if aid is None else str(aid)): fn(aid) for aid in acc_ids}
+
+    return {
+        "today": date.today().isoformat(),
+        "summary": analytics_summary(db),
+        "forward_yield": per_account(lambda aid: compute_forward_yield(db, aid)),
+        "xirr": per_account(lambda aid: compute_portfolio_xirr(db, aid)),
+        "instruments": per_account(lambda aid: list_instruments_detailed(db, aid)),
+        "calendar_12": per_account(lambda aid: compute_payment_calendar(db, aid, 12)),
+        "history_90": per_account(lambda aid: compute_portfolio_history(db, aid, 90)),
+        "contribution_stats": per_account(lambda aid: compute_contribution_stats(db, aid)),
+        "project_capital": {
+            "auto": per_account(lambda aid: project_capital(db, aid)),
+            "manual": per_account(
+                lambda aid: project_capital(
+                    db,
+                    aid,
+                    annual_rate_pct=Decimal("10"),
+                    years=5,
+                    monthly_contribution=Decimal("10000"),
+                )
+            ),
+        },
+    }
+
+
+@app.get("/api/export")
+def export_data(db: Session = Depends(get_db)) -> dict:
+    """Полный дамп БД + эталонные расчёты аналитики."""
+    tables = {
+        "accounts": db.scalars(select(Account).order_by(Account.id)).all(),
+        "instruments": db.scalars(select(Instrument).order_by(Instrument.id)).all(),
+        "positions": db.scalars(select(Position).order_by(Position.id)).all(),
+        "trades": db.scalars(select(Trade).order_by(Trade.id)).all(),
+        "portfolio_snapshots": db.scalars(
+            select(PortfolioSnapshot).order_by(PortfolioSnapshot.id)
+        ).all(),
+        "bond_coupons": db.scalars(select(BondCoupon).order_by(BondCoupon.id)).all(),
+        "dividends": db.scalars(select(Dividend).order_by(Dividend.id)).all(),
+        "forecast_assumptions": db.scalars(
+            select(ForecastAssumption).order_by(ForecastAssumption.id)
+        ).all(),
+    }
+    return {
+        "app": "divcash-server",
+        "version": 1,
+        "exported_at": datetime.utcnow().isoformat() + "Z",
+        "today": date.today().isoformat(),
+        "data": {name: [_row_to_dict(r) for r in rows] for name, rows in tables.items()},
+        "reference": _analytics_reference(db),
+    }
 
 
 # ---------- Статика ----------

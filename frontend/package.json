@@ -1,0 +1,6 @@
+{
+  "name": "divcash-frontend",
+  "private": true,
+  "type": "module",
+  "description": "Статика «ДивКэш». type=module нужен, чтобы core-модули можно было импортировать в Node для верификации аналитики."
+}

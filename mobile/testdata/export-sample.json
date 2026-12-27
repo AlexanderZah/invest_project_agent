@@ -1,0 +1,2770 @@
+{
+ "app": "divcash-fixture",
+ "version": 1,
+ "exported_at": "2026-12-27T13:18:42.540423+00:00",
+ "today": "2026-12-27",
+ "data": {
+  "accounts": [
+   {
+    "id": 1,
+    "broker": "t_investments",
+    "account_id": "ACC-REGULAR",
+    "account_type": "regular",
+    "name": "Обычный",
+    "currency": "RUB",
+    "iis_type": null,
+    "opened_at": null,
+    "is_active": true
+   },
+   {
+    "id": 2,
+    "broker": "t_investments",
+    "account_id": "ACC-IIS",
+    "account_type": "iis",
+    "name": "ИИС",
+    "currency": "RUB",
+    "iis_type": "A",
+    "opened_at": null,
+    "is_active": true
+   }
+  ],
+  "instruments": [
+   {
+    "id": 1,
+    "ticker": "SU26238RMFS4",
+    "figi": "BBG00Z1TEST1",
+    "isin": "RU000A101TEST",
+    "name": "ОФЗ 26238",
+    "type": "bond",
+    "currency": "RUB",
+    "face_value": null,
+    "coupon_rate": null,
+    "maturity_date": null,
+    "fund_yield_ttm": null,
+    "updated_at": "2026-12-27T13:18:42"
+   },
+   {
+    "id": 2,
+    "ticker": "SBER",
+    "figi": "BBG004730N88",
+    "isin": "RU0009029540",
+    "name": "Сбербанк",
+    "type": "stock",
+    "currency": "RUB",
+    "face_value": null,
+    "coupon_rate": null,
+    "maturity_date": null,
+    "fund_yield_ttm": null,
+    "updated_at": "2026-12-27T13:18:42"
+   },
+   {
+    "id": 3,
+    "ticker": "LQDT",
+    "figi": "BBG000TEST03",
+    "isin": null,
+    "name": "ВИМ Денежный рынок",
+    "type": "etf",
+    "currency": "RUB",
+    "face_value": null,
+    "coupon_rate": null,
+    "maturity_date": null,
+    "fund_yield_ttm": null,
+    "updated_at": "2026-12-27T13:18:42"
+   },
+   {
+    "id": 4,
+    "ticker": "GAZP",
+    "figi": "BBG004730RP0",
+    "isin": null,
+    "name": "Газпром",
+    "type": "stock",
+    "currency": "RUB",
+    "face_value": null,
+    "coupon_rate": null,
+    "maturity_date": null,
+    "fund_yield_ttm": null,
+    "updated_at": "2026-12-27T13:18:42"
+   }
+  ],
+  "positions": [
+   {
+    "id": 1,
+    "account_id": 1,
+    "instrument_id": 1,
+    "quantity": "50.000000",
+    "avg_price": "950.250000",
+    "current_price": "1012.500000",
+    "current_value": "50625.00",
+    "currency": "RUB",
+    "updated_at": "2026-12-27T13:18:42"
+   },
+   {
+    "id": 2,
+    "account_id": 1,
+    "instrument_id": 2,
+    "quantity": "100.000000",
+    "avg_price": "265.400000",
+    "current_price": "310.200000",
+    "current_value": "31020.00",
+    "currency": "RUB",
+    "updated_at": "2026-12-27T13:18:42"
+   },
+   {
+    "id": 3,
+    "account_id": 1,
+    "instrument_id": 3,
+    "quantity": "400.000000",
+    "avg_price": "7.100000",
+    "current_price": "7.650000",
+    "current_value": "3060.00",
+    "currency": "RUB",
+    "updated_at": "2026-12-27T13:18:42"
+   },
+   {
+    "id": 4,
+    "account_id": 2,
+    "instrument_id": 1,
+    "quantity": "30.000000",
+    "avg_price": "980.000000",
+    "current_price": "1012.500000",
+    "current_value": "30375.00",
+    "currency": "RUB",
+    "updated_at": "2026-12-27T13:18:42"
+   },
+   {
+    "id": 5,
+    "account_id": 2,
+    "instrument_id": 2,
+    "quantity": "50.000000",
+    "avg_price": "250.100000",
+    "current_price": "310.200000",
+    "current_value": "15510.00",
+    "currency": "RUB",
+    "updated_at": "2026-12-27T13:18:42"
+   },
+   {
+    "id": 6,
+    "account_id": 2,
+    "instrument_id": 4,
+    "quantity": "200.000000",
+    "avg_price": "130.500000",
+    "current_price": "122.400000",
+    "current_value": "24480.00",
+    "currency": "RUB",
+    "updated_at": "2026-12-27T13:18:42"
+   }
+  ],
+  "trades": [
+   {
+    "id": 1,
+    "account_id": 1,
+    "instrument_id": null,
+    "trade_type": "deposit",
+    "quantity": null,
+    "price": null,
+    "amount": "150000.00",
+    "currency": "RUB",
+    "executed_at": "2025-01-26T09:30:00",
+    "external_id": "op-1",
+    "note": null
+   },
+   {
+    "id": 2,
+    "account_id": 1,
+    "instrument_id": null,
+    "trade_type": "deposit",
+    "quantity": null,
+    "price": null,
+    "amount": "50000.00",
+    "currency": "RUB",
+    "executed_at": "2025-11-22T09:30:00",
+    "external_id": "op-2",
+    "note": null
+   },
+   {
+    "id": 3,
+    "account_id": 1,
+    "instrument_id": null,
+    "trade_type": "withdrawal",
+    "quantity": null,
+    "price": null,
+    "amount": "-20000.00",
+    "currency": "RUB",
+    "executed_at": "2026-07-30T09:30:00",
+    "external_id": "op-3",
+    "note": null
+   },
+   {
+    "id": 4,
+    "account_id": 1,
+    "instrument_id": 2,
+    "trade_type": "buy",
+    "quantity": "100.000000",
+    "price": "265.400000",
+    "amount": "-26540.00",
+    "currency": "RUB",
+    "executed_at": "2025-02-05T09:30:00",
+    "external_id": "op-4",
+    "note": null
+   },
+   {
+    "id": 5,
+    "account_id": 1,
+    "instrument_id": 1,
+    "trade_type": "buy",
+    "quantity": "50.000000",
+    "price": "950.250000",
+    "amount": "-47512.50",
+    "currency": "RUB",
+    "executed_at": "2025-02-05T09:30:00",
+    "external_id": "op-5",
+    "note": null
+   },
+   {
+    "id": 6,
+    "account_id": 1,
+    "instrument_id": 3,
+    "trade_type": "buy",
+    "quantity": "400.000000",
+    "price": "7.100000",
+    "amount": "-2840.00",
+    "currency": "RUB",
+    "executed_at": "2025-08-14T09:30:00",
+    "external_id": "op-6",
+    "note": null
+   },
+   {
+    "id": 7,
+    "account_id": 1,
+    "instrument_id": 2,
+    "trade_type": "dividend",
+    "quantity": null,
+    "price": null,
+    "amount": "1850.00",
+    "currency": "RUB",
+    "executed_at": "2026-06-30T09:30:00",
+    "external_id": "op-7",
+    "note": null
+   },
+   {
+    "id": 8,
+    "account_id": 1,
+    "instrument_id": 1,
+    "trade_type": "coupon",
+    "quantity": null,
+    "price": null,
+    "amount": "1725.00",
+    "currency": "RUB",
+    "executed_at": "2026-08-29T09:30:00",
+    "external_id": "op-8",
+    "note": null
+   },
+   {
+    "id": 9,
+    "account_id": 1,
+    "instrument_id": 1,
+    "trade_type": "coupon",
+    "quantity": null,
+    "price": null,
+    "amount": "1755.00",
+    "currency": "RUB",
+    "executed_at": "2026-11-27T09:30:00",
+    "external_id": "op-9",
+    "note": null
+   },
+   {
+    "id": 10,
+    "account_id": 1,
+    "instrument_id": null,
+    "trade_type": "tax",
+    "quantity": null,
+    "price": null,
+    "amount": "-350.00",
+    "currency": "RUB",
+    "executed_at": "2026-10-28T09:30:00",
+    "external_id": "op-10",
+    "note": null
+   },
+   {
+    "id": 11,
+    "account_id": 2,
+    "instrument_id": null,
+    "trade_type": "deposit",
+    "quantity": null,
+    "price": null,
+    "amount": "100000.00",
+    "currency": "RUB",
+    "executed_at": "2025-05-06T09:30:00",
+    "external_id": "op-11",
+    "note": null
+   },
+   {
+    "id": 12,
+    "account_id": 2,
+    "instrument_id": null,
+    "trade_type": "deposit",
+    "quantity": null,
+    "price": null,
+    "amount": "30000.00",
+    "currency": "RUB",
+    "executed_at": "2026-06-10T09:30:00",
+    "external_id": "op-12",
+    "note": null
+   },
+   {
+    "id": 13,
+    "account_id": 2,
+    "instrument_id": 1,
+    "trade_type": "buy",
+    "quantity": "30.000000",
+    "price": "980.000000",
+    "amount": "-29400.00",
+    "currency": "RUB",
+    "executed_at": "2025-05-16T09:30:00",
+    "external_id": "op-13",
+    "note": null
+   },
+   {
+    "id": 14,
+    "account_id": 2,
+    "instrument_id": 2,
+    "trade_type": "buy",
+    "quantity": "50.000000",
+    "price": "250.100000",
+    "amount": "-12505.00",
+    "currency": "RUB",
+    "executed_at": "2025-05-16T09:30:00",
+    "external_id": "op-14",
+    "note": null
+   },
+   {
+    "id": 15,
+    "account_id": 2,
+    "instrument_id": 4,
+    "trade_type": "buy",
+    "quantity": "200.000000",
+    "price": "130.500000",
+    "amount": "-26100.00",
+    "currency": "RUB",
+    "executed_at": "2026-03-02T09:30:00",
+    "external_id": "op-15",
+    "note": null
+   },
+   {
+    "id": 16,
+    "account_id": 2,
+    "instrument_id": 2,
+    "trade_type": "dividend",
+    "quantity": null,
+    "price": null,
+    "amount": "925.00",
+    "currency": "RUB",
+    "executed_at": "2026-06-30T09:30:00",
+    "external_id": "op-16",
+    "note": null
+   },
+   {
+    "id": 17,
+    "account_id": 2,
+    "instrument_id": 1,
+    "trade_type": "coupon",
+    "quantity": null,
+    "price": null,
+    "amount": "1053.00",
+    "currency": "RUB",
+    "executed_at": "2026-11-27T09:30:00",
+    "external_id": "op-17",
+    "note": null
+   },
+   {
+    "id": 18,
+    "account_id": 2,
+    "instrument_id": 4,
+    "trade_type": "dividend",
+    "quantity": null,
+    "price": null,
+    "amount": "1700.00",
+    "currency": "RUB",
+    "executed_at": "2026-09-28T09:30:00",
+    "external_id": "op-18",
+    "note": null
+   }
+  ],
+  "portfolio_snapshots": [
+   {
+    "id": 1,
+    "account_id": 1,
+    "snapshot_date": "2026-08-29",
+    "total_value": "80000.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 2,
+    "account_id": 2,
+    "snapshot_date": "2026-08-29",
+    "total_value": "65000.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 3,
+    "account_id": 1,
+    "snapshot_date": "2026-09-01",
+    "total_value": "80120.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 4,
+    "account_id": 2,
+    "snapshot_date": "2026-09-01",
+    "total_value": "65075.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 5,
+    "account_id": 1,
+    "snapshot_date": "2026-09-04",
+    "total_value": "80240.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 6,
+    "account_id": 2,
+    "snapshot_date": "2026-09-04",
+    "total_value": "65150.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 7,
+    "account_id": 1,
+    "snapshot_date": "2026-09-07",
+    "total_value": "80360.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 8,
+    "account_id": 2,
+    "snapshot_date": "2026-09-07",
+    "total_value": "65225.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 9,
+    "account_id": 1,
+    "snapshot_date": "2026-09-10",
+    "total_value": "80480.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 10,
+    "account_id": 2,
+    "snapshot_date": "2026-09-10",
+    "total_value": "65300.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 11,
+    "account_id": 1,
+    "snapshot_date": "2026-09-13",
+    "total_value": "80600.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 12,
+    "account_id": 2,
+    "snapshot_date": "2026-09-13",
+    "total_value": "65375.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 13,
+    "account_id": 1,
+    "snapshot_date": "2026-09-16",
+    "total_value": "80720.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 14,
+    "account_id": 2,
+    "snapshot_date": "2026-09-16",
+    "total_value": "65450.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 15,
+    "account_id": 1,
+    "snapshot_date": "2026-09-19",
+    "total_value": "80840.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 16,
+    "account_id": 2,
+    "snapshot_date": "2026-09-19",
+    "total_value": "65525.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 17,
+    "account_id": 1,
+    "snapshot_date": "2026-09-22",
+    "total_value": "80960.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 18,
+    "account_id": 2,
+    "snapshot_date": "2026-09-22",
+    "total_value": "65600.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 19,
+    "account_id": 1,
+    "snapshot_date": "2026-09-25",
+    "total_value": "81080.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 20,
+    "account_id": 2,
+    "snapshot_date": "2026-09-25",
+    "total_value": "65675.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 21,
+    "account_id": 1,
+    "snapshot_date": "2026-09-28",
+    "total_value": "81200.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 22,
+    "account_id": 2,
+    "snapshot_date": "2026-09-28",
+    "total_value": "65750.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 23,
+    "account_id": 1,
+    "snapshot_date": "2026-10-01",
+    "total_value": "81320.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 24,
+    "account_id": 2,
+    "snapshot_date": "2026-10-01",
+    "total_value": "65825.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 25,
+    "account_id": 1,
+    "snapshot_date": "2026-10-04",
+    "total_value": "81440.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 26,
+    "account_id": 2,
+    "snapshot_date": "2026-10-04",
+    "total_value": "65900.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 27,
+    "account_id": 1,
+    "snapshot_date": "2026-10-07",
+    "total_value": "81560.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 28,
+    "account_id": 2,
+    "snapshot_date": "2026-10-07",
+    "total_value": "65975.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 29,
+    "account_id": 1,
+    "snapshot_date": "2026-10-10",
+    "total_value": "81680.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 30,
+    "account_id": 2,
+    "snapshot_date": "2026-10-10",
+    "total_value": "66050.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 31,
+    "account_id": 1,
+    "snapshot_date": "2026-10-13",
+    "total_value": "81800.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 32,
+    "account_id": 2,
+    "snapshot_date": "2026-10-13",
+    "total_value": "66125.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 33,
+    "account_id": 1,
+    "snapshot_date": "2026-10-16",
+    "total_value": "81920.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 34,
+    "account_id": 2,
+    "snapshot_date": "2026-10-16",
+    "total_value": "66200.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 35,
+    "account_id": 1,
+    "snapshot_date": "2026-10-19",
+    "total_value": "82040.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 36,
+    "account_id": 2,
+    "snapshot_date": "2026-10-19",
+    "total_value": "66275.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 37,
+    "account_id": 1,
+    "snapshot_date": "2026-10-22",
+    "total_value": "82160.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 38,
+    "account_id": 2,
+    "snapshot_date": "2026-10-22",
+    "total_value": "66350.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 39,
+    "account_id": 1,
+    "snapshot_date": "2026-10-25",
+    "total_value": "82280.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 40,
+    "account_id": 2,
+    "snapshot_date": "2026-10-25",
+    "total_value": "66425.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 41,
+    "account_id": 1,
+    "snapshot_date": "2026-10-28",
+    "total_value": "82400.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 42,
+    "account_id": 2,
+    "snapshot_date": "2026-10-28",
+    "total_value": "66500.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 43,
+    "account_id": 1,
+    "snapshot_date": "2026-10-31",
+    "total_value": "82520.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 44,
+    "account_id": 2,
+    "snapshot_date": "2026-10-31",
+    "total_value": "66575.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 45,
+    "account_id": 1,
+    "snapshot_date": "2026-11-03",
+    "total_value": "82640.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 46,
+    "account_id": 2,
+    "snapshot_date": "2026-11-03",
+    "total_value": "66650.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 47,
+    "account_id": 1,
+    "snapshot_date": "2026-11-06",
+    "total_value": "82760.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 48,
+    "account_id": 2,
+    "snapshot_date": "2026-11-06",
+    "total_value": "66725.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 49,
+    "account_id": 1,
+    "snapshot_date": "2026-11-09",
+    "total_value": "82880.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 50,
+    "account_id": 2,
+    "snapshot_date": "2026-11-09",
+    "total_value": "66800.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 51,
+    "account_id": 1,
+    "snapshot_date": "2026-11-12",
+    "total_value": "83000.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 52,
+    "account_id": 2,
+    "snapshot_date": "2026-11-12",
+    "total_value": "66875.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 53,
+    "account_id": 1,
+    "snapshot_date": "2026-11-15",
+    "total_value": "83120.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 54,
+    "account_id": 2,
+    "snapshot_date": "2026-11-15",
+    "total_value": "66950.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 55,
+    "account_id": 1,
+    "snapshot_date": "2026-11-18",
+    "total_value": "83240.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 56,
+    "account_id": 2,
+    "snapshot_date": "2026-11-18",
+    "total_value": "67025.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 57,
+    "account_id": 1,
+    "snapshot_date": "2026-11-21",
+    "total_value": "83360.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 58,
+    "account_id": 2,
+    "snapshot_date": "2026-11-21",
+    "total_value": "67100.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 59,
+    "account_id": 1,
+    "snapshot_date": "2026-11-24",
+    "total_value": "83480.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 60,
+    "account_id": 2,
+    "snapshot_date": "2026-11-24",
+    "total_value": "67175.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 61,
+    "account_id": 1,
+    "snapshot_date": "2026-11-27",
+    "total_value": "83600.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 62,
+    "account_id": 2,
+    "snapshot_date": "2026-11-27",
+    "total_value": "67250.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 63,
+    "account_id": 1,
+    "snapshot_date": "2026-11-30",
+    "total_value": "83720.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 64,
+    "account_id": 2,
+    "snapshot_date": "2026-11-30",
+    "total_value": "67325.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 65,
+    "account_id": 1,
+    "snapshot_date": "2026-12-03",
+    "total_value": "83840.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 66,
+    "account_id": 2,
+    "snapshot_date": "2026-12-03",
+    "total_value": "67400.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 67,
+    "account_id": 1,
+    "snapshot_date": "2026-12-06",
+    "total_value": "83960.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 68,
+    "account_id": 2,
+    "snapshot_date": "2026-12-06",
+    "total_value": "67475.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 69,
+    "account_id": 1,
+    "snapshot_date": "2026-12-09",
+    "total_value": "84080.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 70,
+    "account_id": 2,
+    "snapshot_date": "2026-12-09",
+    "total_value": "67550.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 71,
+    "account_id": 1,
+    "snapshot_date": "2026-12-12",
+    "total_value": "84200.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 72,
+    "account_id": 2,
+    "snapshot_date": "2026-12-12",
+    "total_value": "67625.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 73,
+    "account_id": 1,
+    "snapshot_date": "2026-12-15",
+    "total_value": "84320.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 74,
+    "account_id": 2,
+    "snapshot_date": "2026-12-15",
+    "total_value": "67700.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 75,
+    "account_id": 1,
+    "snapshot_date": "2026-12-18",
+    "total_value": "84440.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 76,
+    "account_id": 2,
+    "snapshot_date": "2026-12-18",
+    "total_value": "67775.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 77,
+    "account_id": 1,
+    "snapshot_date": "2026-12-21",
+    "total_value": "84560.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 78,
+    "account_id": 2,
+    "snapshot_date": "2026-12-21",
+    "total_value": "67850.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 79,
+    "account_id": 1,
+    "snapshot_date": "2026-12-24",
+    "total_value": "84680.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 80,
+    "account_id": 2,
+    "snapshot_date": "2026-12-24",
+    "total_value": "67925.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 81,
+    "account_id": 1,
+    "snapshot_date": "2026-12-27",
+    "total_value": "84800.00",
+    "invested_amount": "180000.00",
+    "currency": "RUB"
+   },
+   {
+    "id": 82,
+    "account_id": 2,
+    "snapshot_date": "2026-12-27",
+    "total_value": "68000.00",
+    "invested_amount": "130000.00",
+    "currency": "RUB"
+   }
+  ],
+  "bond_coupons": [
+   {
+    "id": 1,
+    "instrument_id": 1,
+    "coupon_date": "2026-08-29",
+    "amount_per_bond": "34.5000",
+    "currency": "RUB",
+    "status": "paid",
+    "period": 10,
+    "external_id": null,
+    "source": "t_investments_api"
+   },
+   {
+    "id": 2,
+    "instrument_id": 1,
+    "coupon_date": "2026-11-27",
+    "amount_per_bond": "35.1000",
+    "currency": "RUB",
+    "status": "paid",
+    "period": 11,
+    "external_id": null,
+    "source": "t_investments_api"
+   },
+   {
+    "id": 3,
+    "instrument_id": 1,
+    "coupon_date": "2027-02-05",
+    "amount_per_bond": "35.6000",
+    "currency": "RUB",
+    "status": "declared",
+    "period": 12,
+    "external_id": null,
+    "source": "t_investments_api"
+   },
+   {
+    "id": 4,
+    "instrument_id": 1,
+    "coupon_date": "2027-08-04",
+    "amount_per_bond": "36.0000",
+    "currency": "RUB",
+    "status": "declared",
+    "period": 13,
+    "external_id": null,
+    "source": "t_investments_api"
+   },
+   {
+    "id": 5,
+    "instrument_id": 1,
+    "coupon_date": "2028-01-31",
+    "amount_per_bond": "36.5000",
+    "currency": "RUB",
+    "status": "declared",
+    "period": 14,
+    "external_id": null,
+    "source": "t_investments_api"
+   }
+  ],
+  "dividends": [
+   {
+    "id": 1,
+    "instrument_id": 2,
+    "ex_date": "2026-06-25",
+    "record_date": "2026-06-30",
+    "payment_date": "2026-07-05",
+    "amount_per_share": "18.5000",
+    "currency": "RUB",
+    "status": "paid",
+    "source": "t_investments_api",
+    "external_id": null
+   },
+   {
+    "id": 2,
+    "instrument_id": 2,
+    "ex_date": "2027-01-11",
+    "record_date": "2027-01-16",
+    "payment_date": "2027-01-21",
+    "amount_per_share": "20.0000",
+    "currency": "RUB",
+    "status": "declared",
+    "source": "t_investments_api",
+    "external_id": null
+   },
+   {
+    "id": 3,
+    "instrument_id": 4,
+    "ex_date": "2026-09-26",
+    "record_date": "2026-09-28",
+    "payment_date": "2026-10-03",
+    "amount_per_share": "8.5000",
+    "currency": "RUB",
+    "status": "paid",
+    "source": "t_investments_api",
+    "external_id": null
+   },
+   {
+    "id": 4,
+    "instrument_id": 4,
+    "ex_date": "2026-02-25",
+    "record_date": "2026-03-02",
+    "payment_date": null,
+    "amount_per_share": "7.0000",
+    "currency": "RUB",
+    "status": "paid",
+    "source": "t_investments_api",
+    "external_id": null
+   }
+  ],
+  "forecast_assumptions": [
+   {
+    "id": 1,
+    "account_id": null,
+    "instrument_type": "money_fund",
+    "instrument_id": null,
+    "yield_rate": "16.5000",
+    "label": "base",
+    "updated_at": "2026-12-27T13:18:42"
+   }
+  ]
+ },
+ "reference": {
+  "today": "2026-12-27",
+  "summary": {
+   "accounts": [
+    {
+     "account_id": 1,
+     "name": "Обычный",
+     "account_type": "regular",
+     "forward_yield": {
+      "total_value": "84705.00",
+      "invested_value": "76892.50",
+      "unrealized_pnl": "7812.50",
+      "total_deposits": "200000.00",
+      "total_withdrawals": "-20000.00",
+      "net_invested": "180000.00",
+      "income_declared": "5580.00",
+      "income_forecast": "504.90",
+      "income_total": "6084.90",
+      "forward_yield_pct": "7.1836",
+      "by_type": {
+       "bond": {
+        "value": "50625.00",
+        "income": "3580.00"
+       },
+       "stock": {
+        "value": "31020.00",
+        "income": "2000.00"
+       },
+       "money_fund": {
+        "value": "3060.00",
+        "income": "504.90"
+       }
+      }
+     },
+     "xirr": {
+      "xirr_pct": "-33.06",
+      "cash_flows_count": 4,
+      "period_days": 700
+     }
+    },
+    {
+     "account_id": 2,
+     "name": "ИИС",
+     "account_type": "iis",
+     "forward_yield": {
+      "total_value": "70365.00",
+      "invested_value": "68005.00",
+      "unrealized_pnl": "2360.00",
+      "total_deposits": "130000.00",
+      "total_withdrawals": "0.00",
+      "net_invested": "130000.00",
+      "income_declared": "3148.00",
+      "income_forecast": "3100.00",
+      "income_total": "6248.00",
+      "forward_yield_pct": "8.8794",
+      "by_type": {
+       "bond": {
+        "value": "30375.00",
+        "income": "2148.00"
+       },
+       "stock": {
+        "value": "39990.00",
+        "income": "4100.00"
+       }
+      }
+     },
+     "xirr": {
+      "xirr_pct": "-36.80",
+      "cash_flows_count": 3,
+      "period_days": 600
+     }
+    }
+   ],
+   "total_value": "155070.00",
+   "total_income": "12332.90",
+   "total_forward_yield_pct": "7.953117946733733152769716902",
+   "total_xirr_pct": "-34.47",
+   "total_xirr_period_days": 700
+  },
+  "forward_yield": {
+   "all": {
+    "total_value": "155070.00",
+    "invested_value": "144897.50",
+    "unrealized_pnl": "10172.50",
+    "total_deposits": "330000.00",
+    "total_withdrawals": "-20000.00",
+    "net_invested": "310000.00",
+    "income_declared": "8728.00",
+    "income_forecast": "3604.90",
+    "income_total": "12332.90",
+    "forward_yield_pct": "7.9531",
+    "by_type": {
+     "bond": {
+      "value": "81000.00",
+      "income": "5728.00"
+     },
+     "stock": {
+      "value": "71010.00",
+      "income": "6100.00"
+     },
+     "money_fund": {
+      "value": "3060.00",
+      "income": "504.90"
+     }
+    }
+   },
+   "1": {
+    "total_value": "84705.00",
+    "invested_value": "76892.50",
+    "unrealized_pnl": "7812.50",
+    "total_deposits": "200000.00",
+    "total_withdrawals": "-20000.00",
+    "net_invested": "180000.00",
+    "income_declared": "5580.00",
+    "income_forecast": "504.90",
+    "income_total": "6084.90",
+    "forward_yield_pct": "7.1836",
+    "by_type": {
+     "bond": {
+      "value": "50625.00",
+      "income": "3580.00"
+     },
+     "stock": {
+      "value": "31020.00",
+      "income": "2000.00"
+     },
+     "money_fund": {
+      "value": "3060.00",
+      "income": "504.90"
+     }
+    }
+   },
+   "2": {
+    "total_value": "70365.00",
+    "invested_value": "68005.00",
+    "unrealized_pnl": "2360.00",
+    "total_deposits": "130000.00",
+    "total_withdrawals": "0.00",
+    "net_invested": "130000.00",
+    "income_declared": "3148.00",
+    "income_forecast": "3100.00",
+    "income_total": "6248.00",
+    "forward_yield_pct": "8.8794",
+    "by_type": {
+     "bond": {
+      "value": "30375.00",
+      "income": "2148.00"
+     },
+     "stock": {
+      "value": "39990.00",
+      "income": "4100.00"
+     }
+    }
+   }
+  },
+  "xirr": {
+   "all": {
+    "xirr_pct": "-34.47",
+    "cash_flows_count": 6,
+    "period_days": 700
+   },
+   "1": {
+    "xirr_pct": "-33.06",
+    "cash_flows_count": 4,
+    "period_days": 700
+   },
+   "2": {
+    "xirr_pct": "-36.80",
+    "cash_flows_count": 3,
+    "period_days": 600
+   }
+  },
+  "instruments": {
+   "all": {
+    "total_value": "155070.00",
+    "total_invested": "144897.50",
+    "total_unrealized_pnl": "10172.50",
+    "total_received_income": "9008.00",
+    "total_forward_income": "12332.90",
+    "total_pnl": "19180.50",
+    "total_deposits": "330000.00",
+    "total_withdrawals": "-20000.00",
+    "net_invested": "310000.00",
+    "total_pnl_net": "-154930.00",
+    "count": 6,
+    "instruments": [
+     {
+      "account_id": 1,
+      "ticker": "SU26238RMFS4",
+      "name": "ОФЗ 26238",
+      "type": "bond",
+      "is_money_fund": false,
+      "currency": "RUB",
+      "quantity": "50.000000",
+      "avg_price": "950.250000",
+      "current_price": "1012.500000",
+      "current_value": "50625.00",
+      "invested": "47512.50",
+      "weight_pct": "32.65",
+      "unrealized_pnl": "3112.50",
+      "unrealized_pnl_pct": "6.55",
+      "received_income": "3480.00",
+      "forward_income_declared": "3580.00",
+      "forward_income_forecast": "0.00",
+      "forward_income_total": "3580.00",
+      "forward_yield_pct": "7.07",
+      "total_pnl": "6592.50",
+      "total_pnl_pct": "13.88",
+      "xirr_pct": "7.17",
+      "xirr_period_days": 690
+     },
+     {
+      "account_id": 1,
+      "ticker": "SBER",
+      "name": "Сбербанк",
+      "type": "stock",
+      "is_money_fund": false,
+      "currency": "RUB",
+      "quantity": "100.000000",
+      "avg_price": "265.400000",
+      "current_price": "310.200000",
+      "current_value": "31020.00",
+      "invested": "26540.00",
+      "weight_pct": "20.00",
+      "unrealized_pnl": "4480.00",
+      "unrealized_pnl_pct": "16.88",
+      "received_income": "1850.00",
+      "forward_income_declared": "2000.00",
+      "forward_income_forecast": "0.00",
+      "forward_income_total": "2000.00",
+      "forward_yield_pct": "6.45",
+      "total_pnl": "6330.00",
+      "total_pnl_pct": "23.85",
+      "xirr_pct": "12.17",
+      "xirr_period_days": 690
+     },
+     {
+      "account_id": 2,
+      "ticker": "SU26238RMFS4",
+      "name": "ОФЗ 26238",
+      "type": "bond",
+      "is_money_fund": false,
+      "currency": "RUB",
+      "quantity": "30.000000",
+      "avg_price": "980.000000",
+      "current_price": "1012.500000",
+      "current_value": "30375.00",
+      "invested": "29400.00",
+      "weight_pct": "19.59",
+      "unrealized_pnl": "975.00",
+      "unrealized_pnl_pct": "3.32",
+      "received_income": "1053.00",
+      "forward_income_declared": "2148.00",
+      "forward_income_forecast": "0.00",
+      "forward_income_total": "2148.00",
+      "forward_yield_pct": "7.07",
+      "total_pnl": "2028.00",
+      "total_pnl_pct": "6.90",
+      "xirr_pct": "4.22",
+      "xirr_period_days": 590
+     },
+     {
+      "account_id": 2,
+      "ticker": "GAZP",
+      "name": "Газпром",
+      "type": "stock",
+      "is_money_fund": false,
+      "currency": "RUB",
+      "quantity": "200.000000",
+      "avg_price": "130.500000",
+      "current_price": "122.400000",
+      "current_value": "24480.00",
+      "invested": "26100.00",
+      "weight_pct": "15.79",
+      "unrealized_pnl": "-1620.00",
+      "unrealized_pnl_pct": "-6.21",
+      "received_income": "1700.00",
+      "forward_income_declared": "0.00",
+      "forward_income_forecast": "3100.00",
+      "forward_income_total": "3100.00",
+      "forward_yield_pct": "12.66",
+      "total_pnl": "80.00",
+      "total_pnl_pct": "0.31",
+      "xirr_pct": "0.38",
+      "xirr_period_days": 300
+     },
+     {
+      "account_id": 2,
+      "ticker": "SBER",
+      "name": "Сбербанк",
+      "type": "stock",
+      "is_money_fund": false,
+      "currency": "RUB",
+      "quantity": "50.000000",
+      "avg_price": "250.100000",
+      "current_price": "310.200000",
+      "current_value": "15510.00",
+      "invested": "12505.00",
+      "weight_pct": "10.00",
+      "unrealized_pnl": "3005.00",
+      "unrealized_pnl_pct": "24.03",
+      "received_income": "925.00",
+      "forward_income_declared": "1000.00",
+      "forward_income_forecast": "0.00",
+      "forward_income_total": "1000.00",
+      "forward_yield_pct": "6.45",
+      "total_pnl": "3930.00",
+      "total_pnl_pct": "31.43",
+      "xirr_pct": "18.78",
+      "xirr_period_days": 590
+     },
+     {
+      "account_id": 1,
+      "ticker": "LQDT",
+      "name": "ВИМ Денежный рынок",
+      "type": "etf",
+      "is_money_fund": true,
+      "currency": "RUB",
+      "quantity": "400.000000",
+      "avg_price": "7.100000",
+      "current_price": "7.650000",
+      "current_value": "3060.00",
+      "invested": "2840.00",
+      "weight_pct": "1.97",
+      "unrealized_pnl": "220.00",
+      "unrealized_pnl_pct": "7.75",
+      "received_income": "0.00",
+      "forward_income_declared": "0.00",
+      "forward_income_forecast": "504.90",
+      "forward_income_total": "504.90",
+      "forward_yield_pct": "16.50",
+      "total_pnl": "220.00",
+      "total_pnl_pct": "7.75",
+      "xirr_pct": "5.60",
+      "xirr_period_days": 500
+     }
+    ]
+   },
+   "1": {
+    "total_value": "84705.00",
+    "total_invested": "76892.50",
+    "total_unrealized_pnl": "7812.50",
+    "total_received_income": "5330.00",
+    "total_forward_income": "6084.90",
+    "total_pnl": "13142.50",
+    "total_deposits": "200000.00",
+    "total_withdrawals": "-20000.00",
+    "net_invested": "180000.00",
+    "total_pnl_net": "-95295.00",
+    "count": 3,
+    "instruments": [
+     {
+      "account_id": 1,
+      "ticker": "SU26238RMFS4",
+      "name": "ОФЗ 26238",
+      "type": "bond",
+      "is_money_fund": false,
+      "currency": "RUB",
+      "quantity": "50.000000",
+      "avg_price": "950.250000",
+      "current_price": "1012.500000",
+      "current_value": "50625.00",
+      "invested": "47512.50",
+      "weight_pct": "59.77",
+      "unrealized_pnl": "3112.50",
+      "unrealized_pnl_pct": "6.55",
+      "received_income": "3480.00",
+      "forward_income_declared": "3580.00",
+      "forward_income_forecast": "0.00",
+      "forward_income_total": "3580.00",
+      "forward_yield_pct": "7.07",
+      "total_pnl": "6592.50",
+      "total_pnl_pct": "13.88",
+      "xirr_pct": "7.17",
+      "xirr_period_days": 690
+     },
+     {
+      "account_id": 1,
+      "ticker": "SBER",
+      "name": "Сбербанк",
+      "type": "stock",
+      "is_money_fund": false,
+      "currency": "RUB",
+      "quantity": "100.000000",
+      "avg_price": "265.400000",
+      "current_price": "310.200000",
+      "current_value": "31020.00",
+      "invested": "26540.00",
+      "weight_pct": "36.62",
+      "unrealized_pnl": "4480.00",
+      "unrealized_pnl_pct": "16.88",
+      "received_income": "1850.00",
+      "forward_income_declared": "2000.00",
+      "forward_income_forecast": "0.00",
+      "forward_income_total": "2000.00",
+      "forward_yield_pct": "6.45",
+      "total_pnl": "6330.00",
+      "total_pnl_pct": "23.85",
+      "xirr_pct": "12.17",
+      "xirr_period_days": 690
+     },
+     {
+      "account_id": 1,
+      "ticker": "LQDT",
+      "name": "ВИМ Денежный рынок",
+      "type": "etf",
+      "is_money_fund": true,
+      "currency": "RUB",
+      "quantity": "400.000000",
+      "avg_price": "7.100000",
+      "current_price": "7.650000",
+      "current_value": "3060.00",
+      "invested": "2840.00",
+      "weight_pct": "3.61",
+      "unrealized_pnl": "220.00",
+      "unrealized_pnl_pct": "7.75",
+      "received_income": "0.00",
+      "forward_income_declared": "0.00",
+      "forward_income_forecast": "504.90",
+      "forward_income_total": "504.90",
+      "forward_yield_pct": "16.50",
+      "total_pnl": "220.00",
+      "total_pnl_pct": "7.75",
+      "xirr_pct": "5.60",
+      "xirr_period_days": 500
+     }
+    ]
+   },
+   "2": {
+    "total_value": "70365.00",
+    "total_invested": "68005.00",
+    "total_unrealized_pnl": "2360.00",
+    "total_received_income": "3678.00",
+    "total_forward_income": "6248.00",
+    "total_pnl": "6038.00",
+    "total_deposits": "130000.00",
+    "total_withdrawals": "0.00",
+    "net_invested": "130000.00",
+    "total_pnl_net": "-59635.00",
+    "count": 3,
+    "instruments": [
+     {
+      "account_id": 2,
+      "ticker": "SU26238RMFS4",
+      "name": "ОФЗ 26238",
+      "type": "bond",
+      "is_money_fund": false,
+      "currency": "RUB",
+      "quantity": "30.000000",
+      "avg_price": "980.000000",
+      "current_price": "1012.500000",
+      "current_value": "30375.00",
+      "invested": "29400.00",
+      "weight_pct": "43.17",
+      "unrealized_pnl": "975.00",
+      "unrealized_pnl_pct": "3.32",
+      "received_income": "1053.00",
+      "forward_income_declared": "2148.00",
+      "forward_income_forecast": "0.00",
+      "forward_income_total": "2148.00",
+      "forward_yield_pct": "7.07",
+      "total_pnl": "2028.00",
+      "total_pnl_pct": "6.90",
+      "xirr_pct": "4.22",
+      "xirr_period_days": 590
+     },
+     {
+      "account_id": 2,
+      "ticker": "GAZP",
+      "name": "Газпром",
+      "type": "stock",
+      "is_money_fund": false,
+      "currency": "RUB",
+      "quantity": "200.000000",
+      "avg_price": "130.500000",
+      "current_price": "122.400000",
+      "current_value": "24480.00",
+      "invested": "26100.00",
+      "weight_pct": "34.79",
+      "unrealized_pnl": "-1620.00",
+      "unrealized_pnl_pct": "-6.21",
+      "received_income": "1700.00",
+      "forward_income_declared": "0.00",
+      "forward_income_forecast": "3100.00",
+      "forward_income_total": "3100.00",
+      "forward_yield_pct": "12.66",
+      "total_pnl": "80.00",
+      "total_pnl_pct": "0.31",
+      "xirr_pct": "0.38",
+      "xirr_period_days": 300
+     },
+     {
+      "account_id": 2,
+      "ticker": "SBER",
+      "name": "Сбербанк",
+      "type": "stock",
+      "is_money_fund": false,
+      "currency": "RUB",
+      "quantity": "50.000000",
+      "avg_price": "250.100000",
+      "current_price": "310.200000",
+      "current_value": "15510.00",
+      "invested": "12505.00",
+      "weight_pct": "22.04",
+      "unrealized_pnl": "3005.00",
+      "unrealized_pnl_pct": "24.03",
+      "received_income": "925.00",
+      "forward_income_declared": "1000.00",
+      "forward_income_forecast": "0.00",
+      "forward_income_total": "1000.00",
+      "forward_yield_pct": "6.45",
+      "total_pnl": "3930.00",
+      "total_pnl_pct": "31.43",
+      "xirr_pct": "18.78",
+      "xirr_period_days": 590
+     }
+    ]
+   }
+  },
+  "calendar_12": {
+   "all": {
+    "period_start": "2026-12-27",
+    "period_end": "2027-12-22",
+    "items": [
+     {
+      "date": "2027-01-21",
+      "ticker": "SBER",
+      "kind": "dividend",
+      "amount": "2000.00",
+      "currency": "RUB",
+      "status": "declared",
+      "source": "declared"
+     },
+     {
+      "date": "2027-01-21",
+      "ticker": "SBER",
+      "kind": "dividend",
+      "amount": "1000.00",
+      "currency": "RUB",
+      "status": "declared",
+      "source": "declared"
+     },
+     {
+      "date": "2027-02-05",
+      "ticker": "SU26238RMFS4",
+      "kind": "coupon",
+      "amount": "1780.00",
+      "currency": "RUB",
+      "status": "declared",
+      "source": "declared"
+     },
+     {
+      "date": "2027-02-05",
+      "ticker": "SU26238RMFS4",
+      "kind": "coupon",
+      "amount": "1068.00",
+      "currency": "RUB",
+      "status": "declared",
+      "source": "declared"
+     },
+     {
+      "date": "2027-03-02",
+      "ticker": "GAZP",
+      "kind": "dividend",
+      "amount": "1400.00",
+      "currency": "RUB",
+      "status": "forecast",
+      "source": "forecast"
+     },
+     {
+      "date": "2027-08-04",
+      "ticker": "SU26238RMFS4",
+      "kind": "coupon",
+      "amount": "1800.00",
+      "currency": "RUB",
+      "status": "declared",
+      "source": "declared"
+     },
+     {
+      "date": "2027-08-04",
+      "ticker": "SU26238RMFS4",
+      "kind": "coupon",
+      "amount": "1080.00",
+      "currency": "RUB",
+      "status": "declared",
+      "source": "declared"
+     },
+     {
+      "date": "2027-09-28",
+      "ticker": "GAZP",
+      "kind": "dividend",
+      "amount": "1700.00",
+      "currency": "RUB",
+      "status": "forecast",
+      "source": "forecast"
+     }
+    ],
+    "declared_total": "8728.00",
+    "forecast_total": "3100.00",
+    "grand_total": "11828.00"
+   },
+   "1": {
+    "period_start": "2026-12-27",
+    "period_end": "2027-12-22",
+    "items": [
+     {
+      "date": "2027-01-21",
+      "ticker": "SBER",
+      "kind": "dividend",
+      "amount": "2000.00",
+      "currency": "RUB",
+      "status": "declared",
+      "source": "declared"
+     },
+     {
+      "date": "2027-02-05",
+      "ticker": "SU26238RMFS4",
+      "kind": "coupon",
+      "amount": "1780.00",
+      "currency": "RUB",
+      "status": "declared",
+      "source": "declared"
+     },
+     {
+      "date": "2027-08-04",
+      "ticker": "SU26238RMFS4",
+      "kind": "coupon",
+      "amount": "1800.00",
+      "currency": "RUB",
+      "status": "declared",
+      "source": "declared"
+     }
+    ],
+    "declared_total": "5580.00",
+    "forecast_total": "0.00",
+    "grand_total": "5580.00"
+   },
+   "2": {
+    "period_start": "2026-12-27",
+    "period_end": "2027-12-22",
+    "items": [
+     {
+      "date": "2027-01-21",
+      "ticker": "SBER",
+      "kind": "dividend",
+      "amount": "1000.00",
+      "currency": "RUB",
+      "status": "declared",
+      "source": "declared"
+     },
+     {
+      "date": "2027-02-05",
+      "ticker": "SU26238RMFS4",
+      "kind": "coupon",
+      "amount": "1068.00",
+      "currency": "RUB",
+      "status": "declared",
+      "source": "declared"
+     },
+     {
+      "date": "2027-03-02",
+      "ticker": "GAZP",
+      "kind": "dividend",
+      "amount": "1400.00",
+      "currency": "RUB",
+      "status": "forecast",
+      "source": "forecast"
+     },
+     {
+      "date": "2027-08-04",
+      "ticker": "SU26238RMFS4",
+      "kind": "coupon",
+      "amount": "1080.00",
+      "currency": "RUB",
+      "status": "declared",
+      "source": "declared"
+     },
+     {
+      "date": "2027-09-28",
+      "ticker": "GAZP",
+      "kind": "dividend",
+      "amount": "1700.00",
+      "currency": "RUB",
+      "status": "forecast",
+      "source": "forecast"
+     }
+    ],
+    "declared_total": "3148.00",
+    "forecast_total": "3100.00",
+    "grand_total": "6248.00"
+   }
+  },
+  "history_90": {
+   "all": {
+    "series": [
+     {
+      "date": "2026-09-28",
+      "value": "146950.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-10-01",
+      "value": "147145.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-10-04",
+      "value": "147340.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-10-07",
+      "value": "147535.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-10-10",
+      "value": "147730.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-10-13",
+      "value": "147925.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-10-16",
+      "value": "148120.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-10-19",
+      "value": "148315.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-10-22",
+      "value": "148510.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-10-25",
+      "value": "148705.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-10-28",
+      "value": "148900.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-10-31",
+      "value": "149095.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-11-03",
+      "value": "149290.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-11-06",
+      "value": "149485.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-11-09",
+      "value": "149680.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-11-12",
+      "value": "149875.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-11-15",
+      "value": "150070.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-11-18",
+      "value": "150265.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-11-21",
+      "value": "150460.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-11-24",
+      "value": "150655.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-11-27",
+      "value": "150850.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-11-30",
+      "value": "151045.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-12-03",
+      "value": "151240.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-12-06",
+      "value": "151435.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-12-09",
+      "value": "151630.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-12-12",
+      "value": "151825.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-12-15",
+      "value": "152020.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-12-18",
+      "value": "152215.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-12-21",
+      "value": "152410.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-12-24",
+      "value": "152605.00",
+      "invested": "310000.00"
+     },
+     {
+      "date": "2026-12-27",
+      "value": "152800.00",
+      "invested": "310000.00"
+     }
+    ],
+    "days": 90
+   },
+   "1": {
+    "series": [
+     {
+      "date": "2026-09-28",
+      "value": "81200.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-10-01",
+      "value": "81320.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-10-04",
+      "value": "81440.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-10-07",
+      "value": "81560.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-10-10",
+      "value": "81680.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-10-13",
+      "value": "81800.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-10-16",
+      "value": "81920.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-10-19",
+      "value": "82040.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-10-22",
+      "value": "82160.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-10-25",
+      "value": "82280.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-10-28",
+      "value": "82400.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-10-31",
+      "value": "82520.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-11-03",
+      "value": "82640.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-11-06",
+      "value": "82760.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-11-09",
+      "value": "82880.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-11-12",
+      "value": "83000.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-11-15",
+      "value": "83120.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-11-18",
+      "value": "83240.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-11-21",
+      "value": "83360.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-11-24",
+      "value": "83480.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-11-27",
+      "value": "83600.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-11-30",
+      "value": "83720.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-12-03",
+      "value": "83840.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-12-06",
+      "value": "83960.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-12-09",
+      "value": "84080.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-12-12",
+      "value": "84200.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-12-15",
+      "value": "84320.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-12-18",
+      "value": "84440.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-12-21",
+      "value": "84560.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-12-24",
+      "value": "84680.00",
+      "invested": "180000.00"
+     },
+     {
+      "date": "2026-12-27",
+      "value": "84800.00",
+      "invested": "180000.00"
+     }
+    ],
+    "days": 90
+   },
+   "2": {
+    "series": [
+     {
+      "date": "2026-09-28",
+      "value": "65750.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-10-01",
+      "value": "65825.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-10-04",
+      "value": "65900.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-10-07",
+      "value": "65975.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-10-10",
+      "value": "66050.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-10-13",
+      "value": "66125.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-10-16",
+      "value": "66200.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-10-19",
+      "value": "66275.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-10-22",
+      "value": "66350.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-10-25",
+      "value": "66425.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-10-28",
+      "value": "66500.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-10-31",
+      "value": "66575.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-11-03",
+      "value": "66650.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-11-06",
+      "value": "66725.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-11-09",
+      "value": "66800.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-11-12",
+      "value": "66875.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-11-15",
+      "value": "66950.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-11-18",
+      "value": "67025.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-11-21",
+      "value": "67100.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-11-24",
+      "value": "67175.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-11-27",
+      "value": "67250.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-11-30",
+      "value": "67325.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-12-03",
+      "value": "67400.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-12-06",
+      "value": "67475.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-12-09",
+      "value": "67550.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-12-12",
+      "value": "67625.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-12-15",
+      "value": "67700.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-12-18",
+      "value": "67775.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-12-21",
+      "value": "67850.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-12-24",
+      "value": "67925.00",
+      "invested": "130000.00"
+     },
+     {
+      "date": "2026-12-27",
+      "value": "68000.00",
+      "invested": "130000.00"
+     }
+    ],
+    "days": 90
+   }
+  },
+  "contribution_stats": {
+   "all": {
+    "count": 4,
+    "total": "330000.00",
+    "total_deposits": "330000.00",
+    "total_withdrawals": "-20000.00",
+    "net_invested": "310000.00",
+    "avg_monthly": "14349.11",
+    "avg_monthly_net": "13479.46",
+    "first_date": "2025-01-26",
+    "last_date": "2026-06-10",
+    "months": "23.0"
+   },
+   "1": {
+    "count": 2,
+    "total": "200000.00",
+    "total_deposits": "200000.00",
+    "total_withdrawals": "-20000.00",
+    "net_invested": "180000.00",
+    "avg_monthly": "8696.43",
+    "avg_monthly_net": "7826.79",
+    "first_date": "2025-01-26",
+    "last_date": "2025-11-22",
+    "months": "23.0"
+   },
+   "2": {
+    "count": 2,
+    "total": "130000.00",
+    "total_deposits": "130000.00",
+    "total_withdrawals": "0.00",
+    "net_invested": "130000.00",
+    "avg_monthly": "6594.79",
+    "avg_monthly_net": "6594.79",
+    "first_date": "2025-05-06",
+    "last_date": "2026-06-10",
+    "months": "19.7"
+   }
+  },
+  "project_capital": {
+   "auto": {
+    "all": {
+     "start_value": "155070.00",
+     "annual_rate_pct": "7.9531",
+     "years": 10,
+     "monthly_contribution": "14349.11",
+     "contribution_source": "auto_avg",
+     "future_value": "2822216.16",
+     "total_contributions": "1721893.20",
+     "schedule": [
+      {
+       "year": 1,
+       "start": "155070.00",
+       "interest": "12332.87",
+       "contribution": "172189.32",
+       "end": "339592.19"
+      },
+      {
+       "year": 2,
+       "start": "339592.19",
+       "interest": "27008.11",
+       "contribution": "172189.32",
+       "end": "538789.62"
+      },
+      {
+       "year": 3,
+       "start": "538789.62",
+       "interest": "42850.48",
+       "contribution": "172189.32",
+       "end": "753829.42"
+      },
+      {
+       "year": 4,
+       "start": "753829.42",
+       "interest": "59952.81",
+       "contribution": "172189.32",
+       "end": "985971.54"
+      },
+      {
+       "year": 5,
+       "start": "985971.54",
+       "interest": "78415.30",
+       "contribution": "172189.32",
+       "end": "1236576.17"
+      },
+      {
+       "year": 6,
+       "start": "1236576.17",
+       "interest": "98346.14",
+       "contribution": "172189.32",
+       "end": "1507111.63"
+      },
+      {
+       "year": 7,
+       "start": "1507111.63",
+       "interest": "119862.09",
+       "contribution": "172189.32",
+       "end": "1799163.04"
+      },
+      {
+       "year": 8,
+       "start": "1799163.04",
+       "interest": "143089.24",
+       "contribution": "172189.32",
+       "end": "2114441.60"
+      },
+      {
+       "year": 9,
+       "start": "2114441.60",
+       "interest": "168163.65",
+       "contribution": "172189.32",
+       "end": "2454794.57"
+      },
+      {
+       "year": 10,
+       "start": "2454794.57",
+       "interest": "195232.27",
+       "contribution": "172189.32",
+       "end": "2822216.16"
+      }
+     ]
+    },
+    "1": {
+     "start_value": "84705.00",
+     "annual_rate_pct": "7.1836",
+     "years": 10,
+     "monthly_contribution": "8696.43",
+     "contribution_source": "auto_avg",
+     "future_value": "1623918.58",
+     "total_contributions": "1043571.60",
+     "schedule": [
+      {
+       "year": 1,
+       "start": "84705.00",
+       "interest": "6084.87",
+       "contribution": "104357.16",
+       "end": "195147.03"
+      },
+      {
+       "year": 2,
+       "start": "195147.03",
+       "interest": "14018.58",
+       "contribution": "104357.16",
+       "end": "313522.77"
+      },
+      {
+       "year": 3,
+       "start": "313522.77",
+       "interest": "22522.22",
+       "contribution": "104357.16",
+       "end": "440402.15"
+      },
+      {
+       "year": 4,
+       "start": "440402.15",
+       "interest": "31636.73",
+       "contribution": "104357.16",
+       "end": "576396.04"
+      },
+      {
+       "year": 5,
+       "start": "576396.04",
+       "interest": "41405.99",
+       "contribution": "104357.16",
+       "end": "722159.19"
+      },
+      {
+       "year": 6,
+       "start": "722159.19",
+       "interest": "51877.03",
+       "contribution": "104357.16",
+       "end": "878393.37"
+      },
+      {
+       "year": 7,
+       "start": "878393.37",
+       "interest": "63100.27",
+       "contribution": "104357.16",
+       "end": "1045850.80"
+      },
+      {
+       "year": 8,
+       "start": "1045850.80",
+       "interest": "75129.74",
+       "contribution": "104357.16",
+       "end": "1225337.70"
+      },
+      {
+       "year": 9,
+       "start": "1225337.70",
+       "interest": "88023.36",
+       "contribution": "104357.16",
+       "end": "1417718.22"
+      },
+      {
+       "year": 10,
+       "start": "1417718.22",
+       "interest": "101843.21",
+       "contribution": "104357.16",
+       "end": "1623918.58"
+      }
+     ]
+    },
+    "2": {
+     "start_value": "70365.00",
+     "annual_rate_pct": "8.8794",
+     "years": 10,
+     "monthly_contribution": "6594.79",
+     "contribution_source": "auto_avg",
+     "future_value": "1360177.24",
+     "total_contributions": "791374.80",
+     "schedule": [
+      {
+       "year": 1,
+       "start": "70365.00",
+       "interest": "6247.99",
+       "contribution": "79137.48",
+       "end": "155750.47"
+      },
+      {
+       "year": 2,
+       "start": "155750.47",
+       "interest": "13829.71",
+       "contribution": "79137.48",
+       "end": "248717.66"
+      },
+      {
+       "year": 3,
+       "start": "248717.66",
+       "interest": "22084.64",
+       "contribution": "79137.48",
+       "end": "349939.77"
+      },
+      {
+       "year": 4,
+       "start": "349939.77",
+       "interest": "31072.55",
+       "contribution": "79137.48",
+       "end": "460149.80"
+      },
+      {
+       "year": 5,
+       "start": "460149.80",
+       "interest": "40858.54",
+       "contribution": "79137.48",
+       "end": "580145.83"
+      },
+      {
+       "year": 6,
+       "start": "580145.83",
+       "interest": "51513.47",
+       "contribution": "79137.48",
+       "end": "710796.78"
+      },
+      {
+       "year": 7,
+       "start": "710796.78",
+       "interest": "63114.49",
+       "contribution": "79137.48",
+       "end": "853048.74"
+      },
+      {
+       "year": 8,
+       "start": "853048.74",
+       "interest": "75745.61",
+       "contribution": "79137.48",
+       "end": "1007931.83"
+      },
+      {
+       "year": 9,
+       "start": "1007931.83",
+       "interest": "89498.30",
+       "contribution": "79137.48",
+       "end": "1176567.61"
+      },
+      {
+       "year": 10,
+       "start": "1176567.61",
+       "interest": "104472.14",
+       "contribution": "79137.48",
+       "end": "1360177.24"
+      }
+     ]
+    }
+   },
+   "manual": {
+    "all": {
+     "start_value": "155070.00",
+     "annual_rate_pct": "10.0000",
+     "years": 5,
+     "monthly_contribution": "10000.00",
+     "contribution_source": "manual",
+     "future_value": "982353.79",
+     "total_contributions": "600000.00",
+     "schedule": [
+      {
+       "year": 1,
+       "start": "155070.00",
+       "interest": "15507.00",
+       "contribution": "120000.00",
+       "end": "290577.00"
+      },
+      {
+       "year": 2,
+       "start": "290577.00",
+       "interest": "29057.70",
+       "contribution": "120000.00",
+       "end": "439634.70"
+      },
+      {
+       "year": 3,
+       "start": "439634.70",
+       "interest": "43963.47",
+       "contribution": "120000.00",
+       "end": "603598.17"
+      },
+      {
+       "year": 4,
+       "start": "603598.17",
+       "interest": "60359.82",
+       "contribution": "120000.00",
+       "end": "783957.99"
+      },
+      {
+       "year": 5,
+       "start": "783957.99",
+       "interest": "78395.80",
+       "contribution": "120000.00",
+       "end": "982353.79"
+      }
+     ]
+    },
+    "1": {
+     "start_value": "84705.00",
+     "annual_rate_pct": "10.0000",
+     "years": 5,
+     "monthly_contribution": "10000.00",
+     "contribution_source": "manual",
+     "future_value": "869030.25",
+     "total_contributions": "600000.00",
+     "schedule": [
+      {
+       "year": 1,
+       "start": "84705.00",
+       "interest": "8470.50",
+       "contribution": "120000.00",
+       "end": "213175.50"
+      },
+      {
+       "year": 2,
+       "start": "213175.50",
+       "interest": "21317.55",
+       "contribution": "120000.00",
+       "end": "354493.05"
+      },
+      {
+       "year": 3,
+       "start": "354493.05",
+       "interest": "35449.30",
+       "contribution": "120000.00",
+       "end": "509942.36"
+      },
+      {
+       "year": 4,
+       "start": "509942.36",
+       "interest": "50994.24",
+       "contribution": "120000.00",
+       "end": "680936.59"
+      },
+      {
+       "year": 5,
+       "start": "680936.59",
+       "interest": "68093.66",
+       "contribution": "120000.00",
+       "end": "869030.25"
+      }
+     ]
+    },
+    "2": {
+     "start_value": "70365.00",
+     "annual_rate_pct": "10.0000",
+     "years": 5,
+     "monthly_contribution": "10000.00",
+     "contribution_source": "manual",
+     "future_value": "845935.54",
+     "total_contributions": "600000.00",
+     "schedule": [
+      {
+       "year": 1,
+       "start": "70365.00",
+       "interest": "7036.50",
+       "contribution": "120000.00",
+       "end": "197401.50"
+      },
+      {
+       "year": 2,
+       "start": "197401.50",
+       "interest": "19740.15",
+       "contribution": "120000.00",
+       "end": "337141.65"
+      },
+      {
+       "year": 3,
+       "start": "337141.65",
+       "interest": "33714.16",
+       "contribution": "120000.00",
+       "end": "490855.82"
+      },
+      {
+       "year": 4,
+       "start": "490855.82",
+       "interest": "49085.58",
+       "contribution": "120000.00",
+       "end": "659941.40"
+      },
+      {
+       "year": 5,
+       "start": "659941.40",
+       "interest": "65994.14",
+       "contribution": "120000.00",
+       "end": "845935.54"
+      }
+     ]
+    }
+   }
+  }
+ }
+}
