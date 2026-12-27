@@ -7,6 +7,11 @@
     "backgroundColor": "#0f172a"
   },
   "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "DARK",
+      "initialViewportFitValueHint": "cover"
+    },
     "LocalNotifications": {
       "smallIcon": "ic_stat_divcash",
       "iconColor": "#38bdf8"
