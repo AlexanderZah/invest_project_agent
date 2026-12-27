@@ -5,6 +5,7 @@
 
 import { localApiRequest, isLocalMode, seedDefaults } from "./js/core/local-api.js";
 import { getToken, setToken, clearToken, getTokenTail } from "./js/core/tokenStore.js";
+import { getMeta } from "./js/core/db.js";
 
 const API = "";
 
@@ -849,28 +850,62 @@ document.getElementById("token-form").addEventListener("submit", async (e) => {
   await setToken(value);
   input.value = "";
   toast("Токен сохранён");
+  updateOnboarding();
   loadSettings();
 });
 
 document.getElementById("token-clear").addEventListener("click", async () => {
   await clearToken();
   toast("Токен удалён");
+  updateOnboarding();
   loadSettings();
 });
 
 // ---------- Кнопка синхронизации ----------
 
-document.getElementById("btn-refresh").addEventListener("click", async () => {
-  toast("Синхронизация (может занять до минуты)...", 60000);
+function fmtSyncTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return (
+    "обновлено " +
+    d.toLocaleString("ru-RU", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+  );
+}
+
+async function refreshLastSync() {
+  const el = document.getElementById("last-sync");
+  if (!el) return;
+  if (!isLocalMode()) {
+    el.textContent = "";
+    return;
+  }
+  let iso = null;
+  try {
+    iso = await getMeta("last_sync");
+  } catch (e) {
+    // ignore
+  }
+  el.textContent = iso ? fmtSyncTime(iso) : "данных пока нет — нажмите «Обновить»";
+}
+
+async function runSync() {
+  toast("Загрузка данных с Т-Инвестиций...", 60000);
   try {
     const res = await api("/api/sync-all", { method: "POST" });
     const errors = Object.keys(res).filter((k) => k.endsWith("_error"));
     if (errors.length) {
       toast("Частично: " + errors.map((k) => `${k}=${res[k]}`).join("; "), 6000);
     } else {
-      toast("Синхронизировано");
+      toast("Данные обновлены");
     }
 
+    await refreshLastSync();
     await loadSummary();
     await loadAccountsIntoSelects();
     await loadChart();
@@ -881,10 +916,40 @@ document.getElementById("btn-refresh").addEventListener("click", async () => {
       if (t === "instruments") loadInstruments();
       if (t === "calendar") loadCalendar();
       if (t === "calculator") loadContributionHint();
+      if (t === "settings") loadSettings();
     }
   } catch (e) {
-    toast("Ошибка синхронизации: " + e.message, 5000);
+    toast("Ошибка синхронизации: " + e.message, 6000);
   }
+}
+
+document.getElementById("btn-refresh").addEventListener("click", runSync);
+
+// ---------- Онбординг первого запуска ----------
+
+async function updateOnboarding() {
+  const el = document.getElementById("onboarding");
+  if (!el) return;
+  if (!isLocalMode()) {
+    el.hidden = true;
+    return;
+  }
+  const token = await getToken();
+  el.hidden = !!token;
+}
+
+document.getElementById("onboarding-token-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("onboarding-token");
+  const value = input.value.trim();
+  if (!value) {
+    toast("Вставьте токен");
+    return;
+  }
+  await setToken(value);
+  input.value = "";
+  await updateOnboarding();
+  await runSync();
 });
 
 // ---------- Инициализация ----------
@@ -894,6 +959,8 @@ initInstrumentsSorting();
 const ready = isLocalMode() ? seedDefaults().catch(() => {}) : Promise.resolve();
 
 ready.finally(() => {
+  updateOnboarding();
+  refreshLastSync();
   loadSummary();
   loadAccountsIntoSelects().then(() => loadChart());
 });

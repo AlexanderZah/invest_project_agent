@@ -12,9 +12,12 @@
 </head>
 <body>
   <header>
-    <h1>ДивКэш</h1>
+    <div class="brand">
+      <h1>ДивКэш</h1>
+      <div id="last-sync" class="muted-small"></div>
+    </div>
     <button id="btn-refresh" title="Синхронизировать с Т-Инвестициями">
-      ↻ Синхронизировать
+      ↻ Обновить
     </button>
   </header>
 
@@ -27,6 +30,25 @@
   </nav>
 
   <main>
+    <!-- ОНБОРДИНГ ПЕРВОГО ЗАПУСКА -->
+    <section id="onboarding" class="onboarding" hidden>
+      <div class="card">
+        <h3>Первый запуск</h3>
+        <p class="onboarding-text">
+          «ДивКэш» загружает портфель напрямую с Т-Инвестиций и считает всё
+          на телефоне. Вставьте токен доступа (можно выпустить в приложении
+          Т-Инвестиции: «Настройки» → «API» → токен только для чтения).
+        </p>
+        <form id="onboarding-token-form" class="form">
+          <label>Токен Т-Инвестиций:
+            <input id="onboarding-token" type="password" autocomplete="off" placeholder="t..…" />
+          </label>
+          <button type="submit" class="primary">Сохранить и загрузить портфель</button>
+        </form>
+        <p class="muted-small">Токен хранится только на этом устройстве и никуда не отправляется.</p>
+      </div>
+    </section>
+
     <!-- ДАШБОРД -->
     <section id="tab-dashboard" class="tab active">
       <div id="summary" class="cards"></div>
