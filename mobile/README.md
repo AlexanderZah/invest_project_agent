@@ -1,0 +1,101 @@
+# «ДивКэш» — локальное Android-приложение
+
+Приложение для учёта инвестиций, работающее **полностью на телефоне**: без сервера,
+без облака. Данные берутся напрямую с API Т-Инвестиций (токен только для чтения)
+и хранятся в IndexedDB внутри WebView.
+
+- Идентификатор: `ru.alexzah.divcash`
+- Версия: 0.1.0 (`versionCode 1`)
+- Иконка: тёмный фон `#0f172a`, акцент `#38bdf8`, монета с ₽
+- minSdk 26 (Android 8.0+), target/compile SDK 37
+
+## Как собрать APK (GitHub Actions)
+
+1. Запушьте изменения в `main` (или запустите workflow вручную: Actions → «Android APK (ДивКэш)» → Run workflow).
+2. Workflow `.github/workflows/android.yml`:
+   - Node 24 → `npm ci` → `npm test` (проверка JS-аналитики против эталона Python и
+     интеграционный тест синхронизации) → `npm run sync` → JDK 21 → Gradle `assembleRelease`.
+3. Скачайте APK из артефактов запуска: `divcash-latest.apk` (или `divcash-<sha>.apk`).
+
+Локальная сборка (нужен Android SDK + JDK 21):
+
+```bash
+cd mobile
+npm ci
+npm run sync
+cd android && ./gradlew assembleRelease
+# APK: mobile/android/app/build/outputs/apk/release/app-release.apk
+```
+
+## Установка на телефон
+
+1. Скачайте `divcash-latest.apk` на Samsung.
+2. Откройте файл; разрешите установку из этого источника (Samsung Internet / Файлы →
+   «Установка неизвестных приложений» → разрешить для приложения, из которого открываете).
+3. Запустите «ДивКэш», вставьте токен Т-Инвестиций (только для чтения: Т-Инвестиции →
+   Настройки → API → выпустить токен с правом чтения).
+4. Нажмите «Сохранить и загрузить портфель» — приложение само синхронизируется.
+
+Обновления: следующие APK подписаны **тем же ключом** (`android/app/divcash-release.keystore`),
+поэтому устанавливаются поверх предыдущей версии без потери данных. Ключ лежит в
+репозитории намеренно (это личная sideload-сборка; токен хранится только на устройстве).
+Номер версии при обновлении поднимайте в `android/app/build.gradle` (`versionCode`/`versionName`).
+
+## Что внутри
+
+```
+frontend/
+  app.js                      — UI (один файл, без сборки), транспорт api()
+  js/core/
+    db.js                     — IndexedDB (схема = таблицы бэкенда)
+    store.js                  — in-memory снимок для аналитики
+    analytics.js              — порт backend/app/analytics.py 1:1
+    local-api.js              — локальный /api/* (те же контракты, что у FastAPI)
+    tinkoff.js                — REST-клиент Т-Инвестиций (fetch + ретраи)
+    sync.js                   — синхронизация: портфели, выплаты, операции, снапшоты
+    tokenStore.js             — токен: Capacitor Preferences / localStorage
+    notifications.js          — локальные напоминания о выплатах (LocalNotifications)
+    backup.js                 — экспорт/импорт бэкапа (Filesystem + Share)
+    dates.js                  — утилиты дат
+mobile/
+  capacitor.config.json       — appId, appName, webDir=www
+  scripts/copy-web.mjs        — копирует ../frontend в ./www (npm run build:web)
+  scripts/gen-icons.mjs       — генерация иконок/сплэшей (sharp)
+  scripts/verify-analytics.mjs— сверка JS-аналитики с эталоном Python (допуск 0.01)
+  scripts/test-sync.mjs       — интеграционный тест синхронизации (fake-indexeddb + мок API)
+  scripts/make-fixture.py     — генератор синтетического дампа /api/export (dev)
+  testdata/export-sample.json — синтетический дамп + эталон для тестов
+  android/                    — нативный проект (Capacitor)
+```
+
+### Особенности Android-сборки
+
+- `app/src/main/res/xml/network_security_config.xml` + `res/raw/russian_trusted_ca_bundle.pem`:
+  API Т-Инвестиций (`invest-public-api.tbank.ru`) подписан сертификатом «Русского
+  доверенного корня» (Минцифры), которого нет в системном хранилище Android.
+  Доверие добавлено точечно — только для домена `tbank.ru`; остальной трафик проверяется обычно.
+- `MainActivity` — стандартный `BridgeActivity`; плагины: Preferences, LocalNotifications,
+  Filesystem, Share.
+- Уведомления: после каждой синхронизации планируются напоминания на 30 ближайших
+  купонов/дивидендов (10:00 дня выплаты). Фоновой синхронизации нет — данные обновляются
+  по кнопке «Обновить».
+
+## Проверка корректности аналитики
+
+`npm test` в `mobile/` прогоняет:
+
+1. `verify-analytics.mjs` — берёт JSON в формате `GET /api/export` бэкенда (таблицы +
+   эталонные ответы Python) и сравнивает с JS-расчётами по всем аккаунтам и «всем»:
+   summary, forward yield, XIRR, инструменты, календарь, история, пополнения, калькулятор.
+2. `test-sync.mjs` — полный цикл: мок API Т-Инвестиций → синхронизация → аналитика →
+   правки → бэкап → понятные ошибки без токена.
+
+Чтобы проверить на **реальных** данных: на сервере с рабочей БД выполните
+`curl -s http://localhost:8000/api/export > export-real.json`, затем
+`node mobile/scripts/verify-analytics.mjs export-real.json`.
+
+## Бэкап
+
+IndexedDB стирается при удалении приложения. В «Настройках» есть «Сохранить бэкап»
+(файл `divcash-backup-YYYYMMDD.json` через «Поделиться») и «Загрузить бэкап…».
+Формат совместим с `GET /api/export` серверного бэкенда (секция `data`).
