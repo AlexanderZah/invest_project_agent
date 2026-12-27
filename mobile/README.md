@@ -27,6 +27,33 @@ cd android && ./gradlew assembleRelease
 # APK: mobile/android/app/build/outputs/apk/release/app-release.apk
 ```
 
+## Эмулятор Android для автотестов (Windows + WSL)
+
+На рабочем ПК SDK установлен на `D:\Android`:
+
+- JDK 21: `D:\Android\jdk\jdk-21.0.13.1+2`
+- Android SDK: `D:\Android\Sdk` (cmdline-tools, platform-tools, emulator,
+  `system-images;android-36;google_apis;x86_64`)
+- AVD `divcash` (Pixel 6, 1080×2400, 2 ГБ RAM): `D:\Android\avd`
+- Ускорение: WHPX (`HypervisorPlatform`), `emulator -accel-check` → «WHPX is installed and usable»
+
+```bash
+cmd.exe /c 'D:\Android\start-emu.bat'   # headless: -no-window -gpu swiftshader_indirect -no-snapshot
+ADB=/mnt/d/Android/Sdk/platform-tools/adb.exe
+$ADB wait-for-device; $ADB shell getprop sys.boot_completed     # ждать 1
+$ADB install -r 'D:\Android\dl\divcash-0.1.3.apk'              # APK берутся из релизов/артефактов CI
+$ADB shell am start -n ru.alexzah.divcash/.MainActivity
+$ADB exec-out screencap -p > shot.png
+$ADB shell dumpsys alarm | grep divcash                         # напоминания о выплатах
+$ADB emu kill                                                   # остановить
+```
+
+Особенности эмулятора: WebView 133 (< 140) → системные отступы применяются нативно
+(полоса под статус-баром заливается `windowBackground` = `divcash_panel`); сеть до API
+Т-Инвестиций есть — фейковый токен возвращает настоящий HTTP 401 (проверка TLS и доверия
+НУЦ). Импорт бэкапа удобно проверять файлом `testdata/export-sample.json`, положенным
+в `/sdcard/Download`.
+
 ## Установка на телефон
 
 1. Скачайте `divcash-latest.apk` на Samsung.
