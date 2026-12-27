@@ -39,4 +39,10 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Точные напоминания о выплатах (10:00 дня купона/дивиденда).
+         На Android 14+ SCHEDULE_EXACT_ALARM (его добавляет плагин LocalNotifications)
+         по умолчанию запрещён, и setExactAndAllowWhileIdle() падает молча.
+         USE_EXACT_ALARM выдаётся при установке без запроса — для будильников
+         и напоминаний это разрешено, пользователю ничего подтверждать не нужно. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 </manifest>
