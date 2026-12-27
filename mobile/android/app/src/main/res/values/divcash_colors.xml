@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="divcash_bg">#0f172a</color>
-    <!-- Цвет панелей (шапка/вкладки) = --panel в style.css. Им же заливается
-         системная полоса под статус-баром, когда WebView < 140 и отступы
-         применяются нативно (SystemBars insetsHandling: css). -->
+    <!-- Цвет панелей (шапка и нижние вкладки), равен переменной panel в style.css.
+         Им же заливается системная полоса под статус-баром, когда WebView < 140
+         и отступы применяются нативно (SystemBars insetsHandling: css). -->
     <color name="divcash_panel">#1e293b</color>
     <color name="divcash_accent">#38bdf8</color>
 </resources>
