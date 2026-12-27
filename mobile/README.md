@@ -5,7 +5,7 @@
 и хранятся в IndexedDB внутри WebView.
 
 - Идентификатор: `ru.alexzah.divcash`
-- Версия: 0.1.1 (`versionCode 2`)
+- Версия: 0.1.2 (`versionCode 3`)
 - Иконка: тёмный фон `#0f172a`, акцент `#38bdf8`, монета с ₽
 - minSdk 26 (Android 8.0+), target/compile SDK 37
 

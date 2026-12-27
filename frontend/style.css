@@ -241,12 +241,23 @@ input, select {
   border: 1px solid var(--border);
   padding: 10px 16px;
   border-radius: 8px;
-  transition: transform 0.25s;
   z-index: 100;
   font-size: 14px;
+  max-width: 92vw;
+  /* Длинные токены ошибок (URL, JSON) не должны вылезать за края экрана */
+  overflow-wrap: anywhere;
+  /* Скрытый тост (сдвинут вниз) не должен перехватывать тапы по нижней навигации */
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: transform 0.25s, opacity 0.25s, visibility 0.25s;
 }
 
-.toast.visible { transform: translateX(-50%) translateY(0); }
+.toast.visible {
+  transform: translateX(-50%) translateY(0);
+  opacity: 1;
+  visibility: visible;
+}
 
 .table-wrap {
   overflow-x: auto;
