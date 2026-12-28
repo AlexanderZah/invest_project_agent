@@ -5,7 +5,7 @@
 // IndexedDB стирается — поэтому в приложении есть экспорт/импорт бэкапа.
 
 const DB_NAME = "divcash";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export const STORES = [
   "meta",
@@ -19,6 +19,9 @@ export const STORES = [
   "forecast_assumptions",
   "savings_accounts",
   "savings_operations",
+  "budget_categories",
+  "budget_transactions",
+  "budget_limits",
 ];
 
 let dbPromise = null;
@@ -95,6 +98,25 @@ export function openDb() {
       if (!savingsOps.indexNames.contains("account_id")) {
         savingsOps.createIndex("account_id", "account_id", { unique: false });
       }
+
+      // Бюджет: категории, операции (доходы/расходы) и месячные лимиты.
+      // Только ручной ввод, с инвестициями не смешивается.
+      const budgetCats = ensureStore("budget_categories", { keyPath: "id", autoIncrement: true });
+      if (!budgetCats.indexNames.contains("kind")) {
+        budgetCats.createIndex("kind", "kind", { unique: false });
+      }
+      const budgetTx = ensureStore("budget_transactions", { keyPath: "id", autoIncrement: true });
+      if (!budgetTx.indexNames.contains("date")) {
+        budgetTx.createIndex("date", "date", { unique: false });
+      }
+      if (!budgetTx.indexNames.contains("category_id")) {
+        budgetTx.createIndex("category_id", "category_id", { unique: false });
+      }
+      if (!budgetTx.indexNames.contains("type")) {
+        budgetTx.createIndex("type", "type", { unique: false });
+      }
+      // Лимит — один на категорию, поэтому ключ записи — category_id.
+      ensureStore("budget_limits", { keyPath: "category_id" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

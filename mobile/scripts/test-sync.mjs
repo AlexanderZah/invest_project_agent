@@ -24,6 +24,9 @@ const { listInstrumentsGrouped, computeDashboardMetrics, projectCapital } = awai
 const { computeSavingsAccount, computeSavingsSummary } = await import(
   "../../frontend/js/core/savings.js"
 );
+const { computeMonthSummary, computeBudgetProgress, computeMonthlyTrend } = await import(
+  "../../frontend/js/core/budget.js"
+);
 
 // ---------- Моки API Т-Инвестиций ----------
 
@@ -704,6 +707,255 @@ assert.equal(savRestored.accounts.length, 1);
 assert.equal(savRestored.accounts[0].operations.length, 1);
 await localApiRequest(`/api/savings/${savAcc.id}`, { method: "DELETE" });
 assert.equal((await localApiRequest("/api/savings")).accounts.length, 0);
+
+// ---------- Бюджет: доходы и расходы (ручной учёт) ----------
+
+// Чистые функции: сводка месяца, лимиты, динамика по месяцам
+const budgetTx = [
+  { id: 1, type: "expense", amount: 1500, date: "2026-01-10", category_id: 1 },
+  { id: 2, type: "income", amount: 100000, date: "2026-01-05", category_id: 13 },
+  { id: 3, type: "expense", amount: 500, date: "2026-01-10", category_id: 2 },
+  { id: 4, type: "expense", amount: 9000, date: "2025-12-20", category_id: 1 },
+];
+const sumJan = computeMonthSummary(budgetTx, "2026-01", { today: "2026-01-20" });
+assert.equal(sumJan.income, "100000.00");
+assert.equal(sumJan.expense, "2000.00");
+assert.equal(sumJan.balance, "98000.00");
+assert.equal(sumJan.savings_rate, "98.00");
+assert.equal(sumJan.avg_expense_per_day, "100.00", "2000 ₽ / 20 дней месяца");
+assert.equal(sumJan.expense_categories.length, 2);
+assert.equal(Number(sumJan.expense_categories[0].category_id), 1);
+assert.equal(sumJan.expense_categories[0].amount, "1500.00");
+assert.equal(sumJan.expense_categories[0].share_pct, "75.00");
+
+const sumDec = computeMonthSummary(budgetTx, "2025-12", { today: "2026-01-20" });
+assert.equal(sumDec.expense, "9000.00");
+assert.equal(sumDec.savings_rate, null, "без доходов норма сбережений не считается");
+
+const progPure = computeBudgetProgress(
+  budgetTx,
+  [
+    { category_id: 1, monthly_amount: 1000 },
+    { category_id: 2, monthly_amount: 1000 },
+  ],
+  "2026-01"
+);
+assert.equal(progPure.items.length, 2);
+const overPure = progPure.items.find((i) => Number(i.category_id) === 1);
+assert.equal(overPure.spent, "1500.00");
+assert.equal(overPure.remaining, "-500.00");
+assert.equal(overPure.pct, "150.00");
+assert.equal(overPure.over, true);
+assert.equal(progPure.over_count, 1);
+assert.equal(progPure.total_limit, "2000.00");
+assert.equal(progPure.total_spent, "2000.00");
+
+const trendPure = computeMonthlyTrend(budgetTx, 3, "2026-01");
+assert.deepEqual(
+  trendPure.months.map((m) => m.month),
+  ["2025-11", "2025-12", "2026-01"]
+);
+assert.equal(trendPure.months[2].income, "100000.00");
+assert.equal(trendPure.totals.expense, "11000.00");
+assert.equal(trendPure.totals.balance, "89000.00");
+
+// CRUD через локальное API
+const budget0 = await localApiRequest("/api/budget?month=2026-01");
+const food = budget0.categories.find((c) => c.kind === "expense" && c.name === "Продукты");
+const salary = budget0.categories.find((c) => c.kind === "income" && c.name === "Зарплата");
+assert.ok(budget0.categories.length >= 18, "предустановленные категории созданы");
+assert.ok(food && salary, "есть базовые категории расходов и доходов");
+assert.equal(budget0.summary.income, "0.00");
+assert.equal(budget0.transactions.length, 0);
+const budget0Again = await localApiRequest("/api/budget?month=2026-01");
+assert.equal(budget0Again.categories.length, budget0.categories.length, "категории не дублируются");
+
+const txExpense = await localApiRequest("/api/budget/transactions", {
+  method: "POST",
+  body: JSON.stringify({
+    type: "expense",
+    amount: 1500,
+    date: "2026-01-10",
+    category_id: food.id,
+    note: "Пятёрочка",
+  }),
+});
+assert.ok(txExpense.id);
+assert.equal(txExpense.category_name, "Продукты");
+assert.equal(txExpense.amount, "1500.00");
+const txIncome = await localApiRequest("/api/budget/transactions", {
+  method: "POST",
+  body: JSON.stringify({ type: "income", amount: 100000, date: "2026-01-05", category_id: salary.id }),
+});
+assert.ok(txIncome.id);
+
+const budget1 = await localApiRequest("/api/budget?month=2026-01");
+assert.equal(budget1.summary.income, "100000.00");
+assert.equal(budget1.summary.expense, "1500.00");
+assert.equal(budget1.summary.balance, "98500.00");
+assert.equal(budget1.summary.savings_rate, "98.50");
+assert.equal(budget1.transactions.length, 2);
+assert.equal(budget1.transactions[0].date, "2026-01-10", "операции отсортированы по дате вниз");
+assert.equal(Number(budget1.category_usage[food.id]), 1, "частота категорий для сортировки");
+
+// Валидация операций
+await assert.rejects(
+  () =>
+    localApiRequest("/api/budget/transactions", {
+      method: "POST",
+      body: JSON.stringify({ type: "expense", amount: 0, date: "2026-01-10", category_id: food.id }),
+    }),
+  /422/
+);
+await assert.rejects(
+  () =>
+    localApiRequest("/api/budget/transactions", {
+      method: "POST",
+      body: JSON.stringify({ type: "expense", amount: 10, date: "2026-01-10", category_id: salary.id }),
+    }),
+  /не подходит/
+);
+await assert.rejects(
+  () =>
+    localApiRequest("/api/budget/transactions", {
+      method: "POST",
+      body: JSON.stringify({ type: "expense", amount: 10, date: "2026-01-10", category_id: 9999 }),
+    }),
+  /не найдена/
+);
+
+// Лимиты: один на категорию (upsert), прогресс и перерасход
+await localApiRequest("/api/budget/limits", {
+  method: "POST",
+  body: JSON.stringify({ category_id: food.id, monthly_amount: 20000 }),
+});
+await localApiRequest("/api/budget/limits", {
+  method: "POST",
+  body: JSON.stringify({ category_id: food.id, monthly_amount: 1000 }),
+});
+const budget2 = await localApiRequest("/api/budget?month=2026-01");
+assert.equal(budget2.limits.length, 1, "лимит перезаписывается, а не дублируется");
+assert.equal(budget2.limits[0].monthly_amount, "1000.00");
+const limitFood = budget2.progress.items.find((i) => Number(i.category_id) === Number(food.id));
+assert.equal(limitFood.spent, "1500.00");
+assert.equal(limitFood.remaining, "-500.00");
+assert.equal(limitFood.pct, "150.00");
+assert.equal(limitFood.over, true);
+assert.equal(budget2.progress.over_count, 1);
+await assert.rejects(
+  () =>
+    localApiRequest("/api/budget/limits", {
+      method: "POST",
+      body: JSON.stringify({ category_id: salary.id, monthly_amount: 1000 }),
+    }),
+  /только для категории расходов/
+);
+
+// Правка операции
+const patchedTx = await localApiRequest(`/api/budget/transactions/${txExpense.id}`, {
+  method: "PATCH",
+  body: JSON.stringify({ amount: 2500, note: "исправлено" }),
+});
+assert.equal(patchedTx.amount, "2500.00");
+assert.equal(patchedTx.note, "исправлено");
+const budget3 = await localApiRequest("/api/budget?month=2026-01");
+assert.equal(budget3.summary.expense, "2500.00");
+assert.equal(budget3.summary.savings_rate, "97.50");
+assert.equal(budget3.progress.items[0].over, true);
+assert.equal(budget3.progress.items[0].spent, "2500.00");
+
+// Категории: свои, правка, удаление без операций, архив с операциями
+const newCat = await localApiRequest("/api/budget/categories", {
+  method: "POST",
+  body: JSON.stringify({ kind: "expense", name: "Хобби", icon: "🎨", color: "#38BDF8" }),
+});
+assert.ok(newCat.id);
+assert.equal(newCat.color, "#38bdf8");
+const catPatched = await localApiRequest(`/api/budget/categories/${newCat.id}`, {
+  method: "PATCH",
+  body: JSON.stringify({ name: "Хобби и творчество" }),
+});
+assert.equal(catPatched.name, "Хобби и творчество");
+const catDeleted = await localApiRequest(`/api/budget/categories/${newCat.id}`, { method: "DELETE" });
+assert.equal(catDeleted.deleted, true, "категория без операций удаляется");
+await assert.rejects(
+  () =>
+    localApiRequest("/api/budget/categories", {
+      method: "POST",
+      body: JSON.stringify({ kind: "expense", name: "  " }),
+    }),
+  /название/
+);
+
+const usedDelete = await localApiRequest(`/api/budget/categories/${food.id}`, { method: "DELETE" });
+assert.equal(usedDelete.archived, true, "категория с операциями уходит в архив");
+const budget4 = await localApiRequest("/api/budget?month=2026-01");
+assert.equal(budget4.categories.find((c) => Number(c.id) === Number(food.id)).archived, true);
+assert.equal(budget4.transactions.length, 2, "история операций сохранена");
+assert.equal(budget4.summary.expense, "2500.00", "архив не влияет на суммы");
+const unarchived = await localApiRequest(`/api/budget/categories/${food.id}`, {
+  method: "PATCH",
+  body: JSON.stringify({ archived: false }),
+});
+assert.equal(unarchived.archived, false);
+await assert.rejects(
+  () =>
+    localApiRequest(`/api/budget/categories/${food.id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ kind: "income" }),
+    }),
+  /нельзя менять тип/
+);
+
+// Отчёты: динамика по месяцам, разбивка месяца, сравнение с прошлым
+const reports = await localApiRequest("/api/budget/reports?months=6&month=2026-01");
+assert.equal(reports.trend.months.length, 6);
+assert.equal(reports.trend.months[5].month, "2026-01");
+assert.equal(reports.trend.months[5].income, "100000.00");
+assert.equal(reports.trend.months[5].expense, "2500.00");
+assert.equal(reports.trend.totals.balance, "97500.00");
+assert.equal(reports.summary.savings_rate, "97.50");
+assert.equal(reports.previous.month, "2025-12");
+assert.equal(reports.previous.summary.transactions_count, 0);
+assert.ok(reports.categories.length >= 18);
+
+// Бюджет месяца попадает в сводку дашборда (в стоимость инвестиций не входит)
+const summaryWithBudget = await localApiRequest("/api/analytics/summary");
+assert.ok(
+  summaryWithBudget.budget && typeof summaryWithBudget.budget.month === "string",
+  "сводка отдаёт бюджет месяца для карточки на дашборде"
+);
+assert.equal(typeof summaryWithBudget.budget.summary.expense, "string");
+assert.equal(summaryWithBudget.budget.has_data, true);
+
+// Бэкап: бюджет сохраняется и восстанавливается
+const budgetBackup = await localApiRequest("/api/export");
+assert.ok(
+  Array.isArray(budgetBackup.data.budget_categories) &&
+    budgetBackup.data.budget_categories.length >= 18,
+  "категории в бэкапе"
+);
+assert.equal(budgetBackup.data.budget_transactions.length, 2);
+assert.equal(budgetBackup.data.budget_limits.length, 1);
+
+await localApiRequest(`/api/budget/transactions/${txExpense.id}`, { method: "DELETE" });
+await localApiRequest(`/api/budget/transactions/${txIncome.id}`, { method: "DELETE" });
+await localApiRequest(`/api/budget/limits/${food.id}`, { method: "DELETE" });
+const budgetEmpty = await localApiRequest("/api/budget?month=2026-01");
+assert.equal(budgetEmpty.transactions.length, 0);
+assert.equal(budgetEmpty.progress.items.length, 0);
+
+await localApiRequest("/api/import", { method: "POST", body: JSON.stringify(budgetBackup) });
+const budgetRestored = await localApiRequest("/api/budget?month=2026-01");
+assert.equal(budgetRestored.transactions.length, 2);
+assert.equal(budgetRestored.limits.length, 1);
+assert.equal(budgetRestored.summary.expense, "2500.00");
+
+// Старый бэкап без таблиц бюджета не стирает бюджет
+await localApiRequest("/api/import", { method: "POST", body: JSON.stringify({ data: sample.data }) });
+const budgetAfterOld = await localApiRequest("/api/budget?month=2026-01");
+assert.equal(budgetAfterOld.transactions.length, 2, "старый бэкап не тронул операции");
+assert.equal(budgetAfterOld.limits.length, 1, "старый бэкап не тронул лимиты");
 
 // Без токена — понятная ошибка
 await setToken("");

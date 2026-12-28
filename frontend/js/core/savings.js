@@ -156,6 +156,9 @@ export function computeSavingsAccount(account, operations = [], today = todayStr
     id: account.id ?? null,
     name: account.name || "Накопительный счёт",
     bank: account.bank || "",
+    account_number: account.account_number || null,
+    bank_id: account.bank_id || null,
+    source: account.source || null,
     rate: q2(sim.rate),
     accrual: sim.accrual,
     payout: sim.payout,
@@ -175,8 +178,12 @@ export function computeSavingsAccount(account, operations = [], today = todayStr
     operations: sortedOps.map((op) => ({
       id: op.id ?? null,
       date: op.date,
+      time: op.time || null,
       type: op.type === "withdrawal" ? "withdrawal" : "deposit",
       amount: q2(op.amount),
+      note: op.note || "",
+      source: op.source || null,
+      external_id: op.external_id || null,
     })),
   };
 }

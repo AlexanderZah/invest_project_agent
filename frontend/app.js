@@ -11,7 +11,9 @@ import {
   schedulePayoutNotifications,
 } from "./js/core/notifications.js";
 import { downloadBackup, restoreBackupFromFile } from "./js/core/backup.js";
-import { todayStr } from "./js/core/dates.js";
+import { addDays, todayStr } from "./js/core/dates.js";
+import { extractPdfText } from "./js/core/pdf-text.js";
+import { listStatementFormats, parseStatement } from "./js/core/statements/index.js";
 
 const API = "";
 
@@ -128,6 +130,7 @@ function activateTab(tab) {
     loadInstruments();
   }
   if (tab === "savings") loadSavings();
+  if (tab === "budget") loadBudget();
   if (tab === "calendar") loadCalendar();
   if (tab === "calculator") {
     loadAccountsIntoSelects().then(() => {
@@ -284,7 +287,7 @@ function summaryHeroHtml(m, period = summaryPeriod, title = "Стоимость 
   `;
 }
 
-function summaryKeyMetricsHtml(m, xirrPct, xirrPeriodDays, savings) {
+function summaryKeyMetricsHtml(m, xirrPct, xirrPeriodDays, savings, budget) {
   const allTimeValue =
     m.change_all_time === null || m.change_all_time === undefined
       ? "—"
@@ -293,6 +296,26 @@ function summaryKeyMetricsHtml(m, xirrPct, xirrPeriodDays, savings) {
     m.change_all_time_pct === null || m.change_all_time_pct === undefined
       ? ""
       : ` <span class="metric-pct">(${fmtSignedPct(m.change_all_time_pct)})</span>`;
+  const budgetSummary = budget && budget.summary ? budget.summary : null;
+  const budgetCard =
+    budgetSummary && budget.has_data
+      ? `
+    <div class="card metric-card">
+      <div class="card-head-row">
+        <h3>Бюджет месяца</h3>
+        <button type="button" class="link-btn" data-goto-tab="budget">Открыть →</button>
+      </div>
+      <div class="value ${changeClass(budgetSummary.balance)}">${fmtSignedMoney(budgetSummary.balance)}</div>
+      <div class="row"><span>Доходы</span><span class="positive">${fmtMoney(budgetSummary.income)}</span></div>
+      <div class="row"><span>Расходы</span><span>${fmtMoney(budgetSummary.expense)}</span></div>
+      <div class="row"><span>Норма сбережений</span><span>${
+        budgetSummary.savings_rate === null || budgetSummary.savings_rate === undefined
+          ? "—"
+          : fmtPct(budgetSummary.savings_rate)
+      }</span></div>
+    </div>
+  `
+      : "";
   const savingsCard =
     savings && Number(savings.count) > 0
       ? `
@@ -332,6 +355,7 @@ function summaryKeyMetricsHtml(m, xirrPct, xirrPeriodDays, savings) {
       <div class="row"><span>XIRR</span><span>${fmtXirr(xirrPct, xirrPeriodDays)}</span></div>
     </div>
     ${savingsCard}
+    ${budgetCard}
   `;
 }
 
@@ -349,7 +373,8 @@ function renderSummary() {
       m,
       data.total_xirr_pct,
       data.total_xirr_period_days,
-      data.savings
+      data.savings,
+      data.budget
     );
   }
 
@@ -1794,7 +1819,9 @@ function renderSavings() {
           const isW = op.type === "withdrawal";
           return `
             <div class="row payout-row">
-              <span>${fmtDate(op.date)} · ${isW ? "Снятие" : "Пополнение"}</span>
+              <span>${fmtDate(op.date)}${op.time ? ` ${escapeHtml(op.time)}` : ""} · ${isW ? "Снятие" : "Пополнение"}${
+                op.note ? ` <span class="muted-small">${escapeHtml(op.note)}</span>` : ""
+              }</span>
               <span class="${isW ? "negative" : "positive"}">${isW ? "−" : "+"}${fmtMoney(op.amount)}
                 <button type="button" class="link-btn" data-savings-op-del="${op.id}" title="Удалить операцию">✕</button>
               </span>
@@ -1823,7 +1850,9 @@ function renderSavings() {
           <div class="muted-small savings-meta">
             ${fmtPct(acc.rate)} годовых · начисление: ${ACCRUAL_LABELS[acc.accrual] || acc.accrual} ·
             выплата: ${PAYOUT_LABELS[acc.payout] || acc.payout} · ${acc.capitalize ? "капитализация" : "без капитализации"} ·
-            открыт ${fmtDate(acc.opened_at)}${acc.end_date ? ` · до ${fmtDate(acc.end_date)}` : ""}
+            открыт ${fmtDate(acc.opened_at)}${acc.end_date ? ` · до ${fmtDate(acc.end_date)}` : ""}${
+              acc.account_number ? ` · счёт ${escapeHtml(acc.account_number)}` : ""
+            }
           </div>
           <div class="row"><span>На счёте</span><span>${fmtMoney(acc.balance)}</span></div>
           <div class="row"><span>Начислено (не выплачено)</span><span class="forecast">${fmtMoney(acc.accrued_interest)}</span></div>
@@ -2648,6 +2677,7 @@ document.getElementById("backup-import").addEventListener("change", async (e) =>
       const t = active.dataset.tab;
       if (t === "instruments") loadInstruments();
       if (t === "savings") loadSavings();
+      if (t === "budget") loadBudget();
       if (t === "calendar") loadCalendar();
       if (t === "settings") loadSettings();
     }
@@ -2858,6 +2888,1611 @@ document.getElementById("onboarding-token-form").addEventListener("submit", asyn
   await runSync();
 });
 
+// ---------- Бюджет: доходы и расходы ----------
+
+const MONTHS_FULL = [
+  "январь", "февраль", "март", "апрель", "май", "июнь",
+  "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь",
+];
+
+/** "2026-01" → "Январь 2026" */
+function fmtMonthTitle(key) {
+  const [y, m] = String(key).split("-");
+  const name = MONTHS_FULL[Number(m) - 1] || m;
+  return `${name.charAt(0).toUpperCase() + name.slice(1)} ${y}`;
+}
+
+function currentMonthKey() {
+  return todayStr().slice(0, 7);
+}
+
+function shiftMonthKey(key, delta) {
+  const [y, m] = String(key).split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+let budgetMonth = currentMonthKey();
+let budgetData = null;
+let budgetView = "operations";
+let budgetFormType = "expense";
+let budgetFormCategoryId = null;
+let budgetEditingId = null;
+let budgetTxTypeFilter = "all";
+let budgetSearch = "";
+let budgetEditingCategoryId = null;
+let budgetReportsMonths = 12;
+let budgetReportsData = null;
+
+function budgetCategoryMap() {
+  const map = new Map();
+  for (const c of (budgetData && budgetData.categories) || []) map.set(Number(c.id), c);
+  return map;
+}
+
+async function loadBudget() {
+  try {
+    const data = await api(`/api/budget?month=${encodeURIComponent(budgetMonth)}`);
+    budgetData = data;
+    renderBudget();
+    if (budgetView === "reports") await loadBudgetReports();
+  } catch (e) {
+    toast("Ошибка загрузки бюджета: " + e.message);
+  }
+}
+
+function renderBudget() {
+  renderBudgetMonthLabel();
+  renderBudgetSummary();
+  renderBudgetTransactions();
+  renderBudgetLimits();
+  renderBudgetCategoriesList();
+  renderBudgetLimitForm();
+  renderBudgetCategoryPicker();
+}
+
+function renderBudgetMonthLabel() {
+  const el = document.getElementById("budget-month-label");
+  if (!el) return;
+  const isCurrent = budgetMonth === currentMonthKey();
+  el.innerHTML = `${escapeHtml(fmtMonthTitle(budgetMonth))}${
+    isCurrent ? ' <span class="muted-small">· текущий</span>' : ""
+  }`;
+}
+
+function setBudgetView(view) {
+  budgetView = ["operations", "limits", "reports"].includes(view) ? view : "operations";
+  document.querySelectorAll("#budget-subtabs [data-budget-view]").forEach((btn) => {
+    const active = btn.dataset.budgetView === budgetView;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  const map = {
+    operations: "budget-operations-view",
+    limits: "budget-limits-view",
+    reports: "budget-reports-view",
+  };
+  for (const [key, id] of Object.entries(map)) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = key !== budgetView;
+  }
+  if (budgetView !== "operations") closeBudgetForm();
+  if (budgetView === "reports") loadBudgetReports();
+}
+
+function shiftBudgetMonth(delta) {
+  budgetMonth = shiftMonthKey(budgetMonth, delta);
+  closeBudgetForm();
+  loadBudget();
+}
+
+function renderBudgetSummary() {
+  const el = document.getElementById("budget-summary");
+  if (!el || !budgetData) return;
+  const s = budgetData.summary || {};
+  const rate = s.savings_rate;
+  const rateText = rate === null || rate === undefined ? "—" : fmtPct(rate);
+  el.innerHTML = `
+    <div class="card metric-card">
+      <h3>Доходы</h3>
+      <div class="value positive">${fmtMoney(s.income)}</div>
+      <div class="row"><span>В среднем в день</span><span>${fmtMoney(s.avg_income_per_day)}</span></div>
+    </div>
+    <div class="card metric-card">
+      <h3>Расходы</h3>
+      <div class="value">${fmtMoney(s.expense)}</div>
+      <div class="row"><span>В среднем в день</span><span>${fmtMoney(s.avg_expense_per_day)}</span></div>
+    </div>
+    <div class="card metric-card">
+      <h3>Остаток</h3>
+      <div class="value ${changeClass(s.balance)}">${fmtSignedMoney(s.balance)}</div>
+      <div class="row"><span>Операций за месяц</span><span>${Number(s.transactions_count) || 0}</span></div>
+    </div>
+    <div class="card metric-card">
+      <h3>Норма сбережений</h3>
+      <div class="value">${rateText}</div>
+      <div class="row"><span>Дней учтено</span><span>${s.days_counted ?? 0} из ${s.days_in_month ?? 0}</span></div>
+    </div>
+  `;
+}
+
+// --- Форма операции ---
+
+/** Категории для выбора: без архивных, часто используемые сверху. */
+function budgetPickerCategories(type) {
+  const cats = (budgetData && budgetData.categories) || [];
+  const usage = (budgetData && budgetData.category_usage) || {};
+  return cats
+    .filter((c) => c.kind === type && !c.archived)
+    .sort((a, b) => {
+      const ua = Number(usage[a.id] || 0);
+      const ub = Number(usage[b.id] || 0);
+      if (ua !== ub) return ub - ua;
+      return (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0) || Number(a.id) - Number(b.id);
+    });
+}
+
+function renderBudgetCategoryPicker() {
+  const el = document.getElementById("budget-tx-categories");
+  if (!el) return;
+  const cats = budgetPickerCategories(budgetFormType);
+  if (!cats.length) {
+    el.innerHTML =
+      '<span class="muted-small">Нет категорий — добавьте их в разделе «Бюджеты» → «Категории».</span>';
+    return;
+  }
+  el.innerHTML = cats
+    .map((c) => {
+      const active = Number(c.id) === Number(budgetFormCategoryId);
+      return `<button type="button" class="category-chip${active ? " active" : ""}" data-category-chip="${c.id}" aria-pressed="${active}" style="--cat-color:${escapeHtml(c.color)}">
+        <span class="category-chip-icon">${escapeHtml(c.icon || "📦")}</span>
+        <span class="category-chip-name">${escapeHtml(c.name)}</span>
+      </button>`;
+    })
+    .join("");
+}
+
+function setBudgetFormType(type, categoryId = null) {
+  budgetFormType = type === "income" ? "income" : "expense";
+  budgetFormCategoryId = categoryId;
+  document.querySelectorAll("#budget-tx-form [data-tx-type]").forEach((btn) => {
+    const active = btn.dataset.txType === budgetFormType;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  renderBudgetCategoryPicker();
+}
+
+function openBudgetForm(type, tx = null) {
+  const form = document.getElementById("budget-tx-form");
+  if (!form) return;
+  budgetEditingId = tx ? Number(tx.id) : null;
+  const formType = tx ? tx.type : type === "income" ? "income" : "expense";
+  document.getElementById("budget-tx-amount").value = tx ? tx.amount : "";
+  const defaultDate = budgetMonth === currentMonthKey() ? todayStr() : `${budgetMonth}-01`;
+  document.getElementById("budget-tx-date").value = tx ? tx.date : defaultDate;
+  document.getElementById("budget-tx-note").value = tx ? tx.note || "" : "";
+  document.getElementById("budget-tx-submit").textContent = tx ? "Сохранить" : "Добавить";
+  document.getElementById("budget-tx-cancel").hidden = false;
+  document.getElementById("budget-tx-delete").hidden = !tx;
+  form.hidden = false;
+  setBudgetFormType(formType, tx ? Number(tx.category_id) : null);
+  form.scrollIntoView({ behavior: "smooth", block: "start" });
+  const amountInput = document.getElementById("budget-tx-amount");
+  if (amountInput) amountInput.focus({ preventScroll: true });
+}
+
+function closeBudgetForm() {
+  budgetEditingId = null;
+  budgetFormCategoryId = null;
+  const form = document.getElementById("budget-tx-form");
+  if (form) form.hidden = true;
+}
+
+async function submitBudgetTransaction(e) {
+  e.preventDefault();
+  const amount = Number(document.getElementById("budget-tx-amount").value);
+  if (!Number.isFinite(amount) || amount <= 0) return toast("Введите сумму больше нуля");
+  if (!budgetFormCategoryId) return toast("Выберите категорию");
+  const date = document.getElementById("budget-tx-date").value || todayStr();
+  const body = {
+    type: budgetFormType,
+    amount,
+    date,
+    category_id: budgetFormCategoryId,
+    note: document.getElementById("budget-tx-note").value.trim(),
+  };
+  try {
+    if (budgetEditingId) {
+      await api(`/api/budget/transactions/${budgetEditingId}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+      toast("Операция сохранена");
+    } else {
+      await api("/api/budget/transactions", { method: "POST", body: JSON.stringify(body) });
+      toast(body.type === "income" ? "Доход добавлен" : "Расход добавлен");
+    }
+    // Операция за другой месяц — переключаемся на него, чтобы её было видно
+    const opMonth = date.slice(0, 7);
+    if (opMonth && opMonth !== budgetMonth) budgetMonth = opMonth;
+    closeBudgetForm();
+    await loadBudget();
+    loadSummary();
+  } catch (err) {
+    toast("Ошибка: " + err.message);
+  }
+}
+
+async function deleteBudgetTransaction() {
+  if (!budgetEditingId) return;
+  const id = budgetEditingId;
+  const btn = document.getElementById("budget-tx-delete");
+  if (btn) btn.disabled = true;
+  try {
+    await api(`/api/budget/transactions/${id}`, { method: "DELETE" });
+    toast("Операция удалена");
+    closeBudgetForm();
+    await loadBudget();
+    loadSummary();
+  } catch (err) {
+    toast("Ошибка: " + err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// --- Список операций по дням ---
+
+function budgetTxMatches(t, query) {
+  if (!query) return true;
+  const hay = `${t.category_name || ""} ${t.note || ""}`.toLowerCase();
+  return query
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((part) => hay.includes(part));
+}
+
+function fmtWeekday(dateStr) {
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("ru-RU", { weekday: "short" });
+}
+
+function renderBudgetTransactions() {
+  const el = document.getElementById("budget-tx-list");
+  if (!el || !budgetData) return;
+  const query = budgetSearch.trim().toLowerCase();
+  const rows = (budgetData.transactions || []).filter((t) => {
+    if (budgetTxTypeFilter !== "all" && t.type !== budgetTxTypeFilter) return false;
+    return budgetTxMatches(t, query);
+  });
+
+  if (!rows.length) {
+    const hint = budgetData.has_data
+      ? "Нет операций по выбранным фильтрам"
+      : "Операций пока нет — нажмите «− Расход» или «+ Доход», чтобы добавить первую.";
+    el.innerHTML = `<div class="card"><div class="muted-small">${hint}</div></div>`;
+    return;
+  }
+
+  const today = todayStr();
+  const yesterday = addDays(today, -1);
+  const days = [];
+  const byDate = new Map();
+  for (const t of rows) {
+    if (!byDate.has(t.date)) {
+      const d = { date: t.date, income: 0, expense: 0, items: [] };
+      byDate.set(t.date, d);
+      days.push(d);
+    }
+    const d = byDate.get(t.date);
+    d.items.push(t);
+    if (t.type === "income") d.income += Number(t.amount) || 0;
+    else d.expense += Number(t.amount) || 0;
+  }
+
+  el.innerHTML = days
+    .map((d) => {
+      const label = d.date === today ? "Сегодня" : d.date === yesterday ? "Вчера" : fmtDate(d.date);
+      const sub =
+        d.date === today || d.date === yesterday
+          ? `${fmtDate(d.date)} · ${fmtWeekday(d.date)}`
+          : fmtWeekday(d.date);
+      const totals = [
+        d.income > 0 ? `<span class="positive">+${fmtMoney(d.income)}</span>` : "",
+        d.expense > 0 ? `<span class="negative">−${fmtMoney(d.expense)}</span>` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const items = d.items
+        .map((t) => {
+          const isIncome = t.type === "income";
+          const color = t.category_color || "#64748b";
+          const subParts = [];
+          if (t.time) subParts.push(t.time);
+          if (t.note) subParts.push(t.note);
+          const sub = subParts.join(" · ");
+          return `
+            <button type="button" class="tx-row" data-budget-tx="${t.id}">
+              <span class="tx-icon" style="border-color:${escapeHtml(color)}66;background:${escapeHtml(color)}22">${escapeHtml(t.category_icon || "📦")}</span>
+              <span class="tx-main">
+                <span class="tx-cat">${escapeHtml(t.category_name || "Без категории")}</span>
+                ${sub ? `<span class="tx-note muted-small">${escapeHtml(sub)}</span>` : ""}
+              </span>
+              <span class="tx-amount ${isIncome ? "positive" : "negative"}">${isIncome ? "+" : "−"}${fmtMoney(t.amount)}</span>
+            </button>
+          `;
+        })
+        .join("");
+      return `
+        <div class="card budget-day">
+          <div class="budget-day-head">
+            <span><b>${escapeHtml(label)}</b> ${sub ? `<span class="muted-small">${escapeHtml(sub)}</span>` : ""}</span>
+            <span class="budget-day-totals">${totals}</span>
+          </div>
+          ${items}
+        </div>
+      `;
+    })
+    .join("");
+}
+
+// --- Бюджеты: лимиты ---
+
+function budgetProgressBar(pct, over) {
+  const width = Math.min(100, Math.max(pct > 0 ? 2 : 0, pct));
+  return `<div class="progress-bar${over ? " over" : ""}"><span style="width:${width.toFixed(1)}%"></span></div>`;
+}
+
+function renderBudgetLimits() {
+  const summaryEl = document.getElementById("budget-limits-summary");
+  const listEl = document.getElementById("budget-limits-list");
+  if (!summaryEl || !listEl || !budgetData) return;
+  const cats = budgetCategoryMap();
+  const progress = budgetData.progress || { items: [] };
+  const items = progress.items || [];
+  const totalLimit = Number(progress.total_limit) || 0;
+  const totalSpent = Number(progress.total_spent) || 0;
+  const totalPct = totalLimit > 0 ? (totalSpent / totalLimit) * 100 : 0;
+  const monthTitle = fmtMonthTitle(budgetData.month);
+
+  summaryEl.innerHTML = `
+    <div class="card metric-card">
+      <h3>Потрачено по лимитам</h3>
+      <div class="value">${fmtMoney(progress.total_spent)}<span class="muted-small"> из ${fmtMoney(progress.total_limit)}</span></div>
+      ${budgetProgressBar(totalPct, totalLimit > 0 && totalSpent > totalLimit)}
+      <div class="row"><span>Осталось</span><span class="${Number(progress.total_remaining) < 0 ? "negative" : ""}">${fmtMoney(progress.total_remaining)}</span></div>
+    </div>
+    <div class="card metric-card">
+      <h3>Лимиты · ${escapeHtml(monthTitle)}</h3>
+      <div class="value">${items.length}</div>
+      <div class="row"><span>Перерасход</span><span class="${progress.over_count ? "negative" : ""}">${
+        progress.over_count ? `категорий: ${progress.over_count}` : "нет"
+      }</span></div>
+    </div>
+  `;
+
+  const limitIds = new Set(items.map((it) => Number(it.category_id)));
+  const noLimit = (budgetData.summary.expense_categories || []).filter(
+    (c) => !limitIds.has(Number(c.category_id))
+  );
+
+  let html = "";
+  if (!items.length) {
+    html += `<div class="card"><div class="muted-small">Лимитов пока нет. Выберите категорию и сумму выше — лимит будет повторяться каждый месяц.</div></div>`;
+  } else {
+    html += items
+      .map((it) => {
+        const cat = cats.get(Number(it.category_id));
+        const color = (cat && cat.color) || "#64748b";
+        const pct = Math.max(0, Number(it.pct) || 0);
+        const over = !!it.over;
+        const remaining = Number(it.remaining) || 0;
+        return `
+          <div class="card budget-limit-card${over ? " over" : ""}">
+            <div class="budget-limit-head">
+              <span class="tx-icon" style="border-color:${escapeHtml(color)}66;background:${escapeHtml(color)}22">${escapeHtml((cat && cat.icon) || "📦")}</span>
+              <span class="budget-limit-name">
+                <b>${escapeHtml((cat && cat.name) || "Без категории")}</b>
+                <span class="muted-small">${fmtMoney(it.spent)} из ${fmtMoney(it.limit)}</span>
+              </span>
+              <span class="budget-limit-pct${over ? " negative" : pct >= 90 ? " forecast" : ""}">${pct.toFixed(0)}%</span>
+            </div>
+            ${budgetProgressBar(pct, over)}
+            <div class="row"><span>${over ? "Перерасход" : "Осталось"}</span><span class="${over ? "negative" : ""}">${fmtMoney(Math.abs(remaining))}</span></div>
+            <div class="toolbar">
+              <button type="button" data-limit-edit="${it.category_id}">Изменить</button>
+              <button type="button" data-limit-delete="${it.category_id}" class="danger">Убрать</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+  }
+
+  if (noLimit.length) {
+    html += `
+      <div class="card budget-nolimit">
+        <h3>Расходы без лимита · ${escapeHtml(monthTitle)}</h3>
+        ${noLimit
+          .map((c) => {
+            const cat = cats.get(Number(c.category_id));
+            const label = cat ? `${cat.icon || "📦"} ${cat.name}` : "Без категории";
+            return `<div class="row"><span>${escapeHtml(label)}</span><span>${fmtMoney(c.amount)} · ${fmtPct(c.share_pct)}</span></div>`;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
+  listEl.innerHTML = html;
+}
+
+function renderBudgetLimitForm() {
+  const sel = document.getElementById("budget-limit-category");
+  if (!sel || !budgetData) return;
+  const current = sel.value;
+  const cats = (budgetData.categories || [])
+    .filter((c) => c.kind === "expense" && !c.archived)
+    .sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0) || Number(a.id) - Number(b.id));
+  sel.innerHTML = cats
+    .map((c) => `<option value="${c.id}">${escapeHtml(`${c.icon || "📦"} ${c.name}`.trim())}</option>`)
+    .join("");
+  if (current && cats.some((c) => String(c.id) === current)) sel.value = current;
+  fillBudgetLimitAmount();
+}
+
+function fillBudgetLimitAmount() {
+  const sel = document.getElementById("budget-limit-category");
+  const input = document.getElementById("budget-limit-amount");
+  if (!sel || !input || !budgetData) return;
+  const limit = (budgetData.limits || []).find((l) => Number(l.category_id) === Number(sel.value));
+  input.value = limit ? limit.monthly_amount : "";
+}
+
+async function submitBudgetLimit(e) {
+  e.preventDefault();
+  const categoryId = Number(document.getElementById("budget-limit-category").value);
+  const amount = Number(document.getElementById("budget-limit-amount").value);
+  if (!categoryId) return toast("Выберите категорию");
+  if (!Number.isFinite(amount) || amount <= 0) return toast("Введите лимит больше нуля");
+  try {
+    await api("/api/budget/limits", {
+      method: "POST",
+      body: JSON.stringify({ category_id: categoryId, monthly_amount: amount }),
+    });
+    toast("Лимит сохранён");
+    await loadBudget();
+  } catch (err) {
+    toast("Ошибка: " + err.message);
+  }
+}
+
+async function deleteBudgetLimit(categoryId) {
+  try {
+    await api(`/api/budget/limits/${categoryId}`, { method: "DELETE" });
+    toast("Лимит убран");
+    await loadBudget();
+  } catch (err) {
+    toast("Ошибка: " + err.message);
+  }
+}
+
+// --- Категории бюджета ---
+
+function renderBudgetCategoriesList() {
+  const el = document.getElementById("budget-categories-list");
+  if (!el || !budgetData) return;
+  const groups = [
+    { kind: "expense", title: "Расходы" },
+    { kind: "income", title: "Доходы" },
+  ];
+  el.innerHTML = groups
+    .map((g) => {
+      const rows = (budgetData.categories || [])
+        .filter((c) => c.kind === g.kind)
+        .sort(
+          (a, b) =>
+            (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0) || Number(a.id) - Number(b.id)
+        );
+      if (!rows.length) return "";
+      return `
+        <div class="budget-cats-group">
+          <div class="field-label">${g.title}</div>
+          ${rows
+            .map(
+              (c) => `
+            <div class="row budget-cat-row${c.archived ? " archived" : ""}">
+              <span><span class="budget-cat-icon">${escapeHtml(c.icon || "📦")}</span> ${escapeHtml(c.name)}${
+                c.archived ? ' <span class="tag">в архиве</span>' : ""
+              }</span>
+              <span class="budget-cat-actions">
+                <button type="button" class="link-btn" data-category-edit="${c.id}">Изменить</button>
+                ${
+                  c.archived
+                    ? `<button type="button" class="link-btn" data-category-unarchive="${c.id}">Вернуть</button>`
+                    : `<button type="button" class="link-btn danger-link" data-category-delete="${c.id}">Удалить</button>`
+                }
+              </span>
+            </div>`
+            )
+            .join("")}
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function resetBudgetCategoryForm() {
+  budgetEditingCategoryId = null;
+  const form = document.getElementById("budget-category-form");
+  if (form) form.reset();
+  const color = document.getElementById("budget-category-color");
+  if (color) color.value = "#38bdf8";
+  const submit = document.getElementById("budget-category-submit");
+  if (submit) submit.textContent = "Добавить категорию";
+  const cancel = document.getElementById("budget-category-cancel");
+  if (cancel) cancel.hidden = true;
+}
+
+function fillBudgetCategoryForm(cat) {
+  budgetEditingCategoryId = Number(cat.id);
+  document.getElementById("budget-category-kind").value = cat.kind === "income" ? "income" : "expense";
+  document.getElementById("budget-category-icon").value = cat.icon || "";
+  document.getElementById("budget-category-name").value = cat.name || "";
+  document.getElementById("budget-category-color").value = cat.color || "#38bdf8";
+  document.getElementById("budget-category-submit").textContent = "Сохранить";
+  document.getElementById("budget-category-cancel").hidden = false;
+  const block = document.getElementById("budget-categories-block");
+  if (block) block.open = true;
+  const form = document.getElementById("budget-category-form");
+  if (form) form.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+async function submitBudgetCategory(e) {
+  e.preventDefault();
+  const body = {
+    kind: document.getElementById("budget-category-kind").value,
+    name: document.getElementById("budget-category-name").value.trim(),
+    icon: document.getElementById("budget-category-icon").value.trim(),
+    color: document.getElementById("budget-category-color").value,
+  };
+  if (!body.name) return toast("Введите название категории");
+  try {
+    if (budgetEditingCategoryId) {
+      await api(`/api/budget/categories/${budgetEditingCategoryId}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+      toast("Категория сохранена");
+    } else {
+      await api("/api/budget/categories", { method: "POST", body: JSON.stringify(body) });
+      toast("Категория добавлена");
+    }
+    resetBudgetCategoryForm();
+    await loadBudget();
+  } catch (err) {
+    toast("Ошибка: " + err.message);
+  }
+}
+
+async function deleteBudgetCategory(id) {
+  try {
+    const res = await api(`/api/budget/categories/${id}`, { method: "DELETE" });
+    toast(
+      res && res.archived ? "Категория с операциями перенесена в архив" : "Категория удалена",
+      3500
+    );
+    if (Number(budgetEditingCategoryId) === Number(id)) resetBudgetCategoryForm();
+    await loadBudget();
+  } catch (err) {
+    toast("Ошибка: " + err.message);
+  }
+}
+
+async function unarchiveBudgetCategory(id) {
+  try {
+    await api(`/api/budget/categories/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ archived: false }),
+    });
+    toast("Категория возвращена");
+    await loadBudget();
+  } catch (err) {
+    toast("Ошибка: " + err.message);
+  }
+}
+
+// --- Отчёты ---
+
+async function loadBudgetReports() {
+  try {
+    const data = await api(
+      `/api/budget/reports?months=${budgetReportsMonths}&month=${encodeURIComponent(budgetMonth)}`
+    );
+    budgetReportsData = data;
+    renderBudgetReports();
+  } catch (e) {
+    toast("Ошибка загрузки отчётов: " + e.message);
+  }
+}
+
+function budgetDeltaHtml(current, previous, { invert = false } = {}) {
+  const delta = Number(current) - Number(previous);
+  if (!Number.isFinite(delta)) return "—";
+  if (delta === 0) return '<span class="muted-small">без изменений</span>';
+  const pct = Number(previous) !== 0 ? (delta / Number(previous)) * 100 : null;
+  const cls = invert ? (delta > 0 ? "negative" : "positive") : delta > 0 ? "positive" : "negative";
+  return `<span class="${cls}">${fmtSignedMoney(delta)}${
+    pct === null ? "" : ` (${fmtSignedPct(pct)})`
+  }</span>`;
+}
+
+function budgetExpenseDonut(expenseCategories, cats, monthTitle, threshold = 5) {
+  const list = expenseCategories || [];
+  const total = list.reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
+  if (total <= 0) {
+    return `
+      <div class="card">
+        <h3>Расходы по категориям · ${escapeHtml(monthTitle)}</h3>
+        <div class="muted-small">Нет расходов за этот месяц — добавьте операции, и появится диаграмма.</div>
+      </div>
+    `;
+  }
+  const sorted = [...list].sort((a, b) => Number(b.amount) - Number(a.amount));
+  const big = [];
+  const small = [];
+  for (const c of sorted) {
+    const share = ((Number(c.amount) || 0) / total) * 100;
+    if (share < threshold) small.push(c);
+    else big.push(c);
+  }
+  if (!big.length && small.length) big.push(small.shift());
+
+  const segments = big.map((c) => {
+    const cat = cats.get(Number(c.category_id));
+    return {
+      color: (cat && cat.color) || "#64748b",
+      name: cat ? `${cat.icon || "📦"} ${cat.name}` : "Без категории",
+      amount: Number(c.amount) || 0,
+      share: ((Number(c.amount) || 0) / total) * 100,
+      isOther: false,
+    };
+  });
+  if (small.length) {
+    const otherAmount = small.reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
+    segments.push({
+      color: "#64748b",
+      name: `Другое · ${small.length}`,
+      amount: otherAmount,
+      share: (otherAmount / total) * 100,
+      isOther: true,
+    });
+  }
+
+  const gap = segments.length > 1 ? 0.8 : 0;
+  let offset = 0;
+  const circles = segments
+    .map((sg) => {
+      const draw = Math.max(sg.share - gap, 0.2);
+      const title = `${sg.name} · ${fmtPct(sg.share)} · ${fmtMoney(sg.amount)}`;
+      const circle = `<circle class="donut-seg" cx="60" cy="60" r="46" fill="none" stroke="${sg.color}" stroke-width="14" pathLength="100" stroke-dasharray="${draw.toFixed(3)} ${(100 - draw).toFixed(3)}" stroke-dashoffset="${(-offset).toFixed(3)}" transform="rotate(-90 60 60)"><title>${escapeHtml(title)}</title></circle>`;
+      offset += sg.share;
+      return circle;
+    })
+    .join("");
+  const legend = segments
+    .map(
+      (sg) =>
+        `<span class="legend-item${sg.isOther ? " other" : ""}"><i class="dot" style="background:${sg.color}"></i>${escapeHtml(sg.name)} ${fmtPct(sg.share)}</span>`
+    )
+    .join("");
+
+  return `
+    <div class="card budget-donut-card">
+      <h3>Расходы по категориям · ${escapeHtml(monthTitle)}</h3>
+      <div class="weights-body">
+        <div class="donut-wrap">
+          <svg class="donut" viewBox="0 0 120 120" role="img" aria-label="Расходы по категориям">
+            ${circles}
+            <text x="60" y="57" text-anchor="middle" class="donut-total">${escapeHtml(fmtShortMoney(total))} ₽</text>
+            <text x="60" y="71" text-anchor="middle" class="donut-sub">расходы</text>
+          </svg>
+        </div>
+        <div class="weights-side"><div class="weights-legend">${legend}</div></div>
+      </div>
+    </div>
+  `;
+}
+
+function budgetTopCategoriesCard(expenseCategories, cats, monthTitle) {
+  const list = expenseCategories || [];
+  const total = list.reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
+  const sorted = [...list].sort((a, b) => Number(b.amount) - Number(a.amount)).slice(0, 5);
+  if (!sorted.length) return "";
+  return `
+    <div class="card budget-top">
+      <h3>Топ категорий расходов · ${escapeHtml(monthTitle)}</h3>
+      ${sorted
+        .map((c) => {
+          const cat = cats.get(Number(c.category_id));
+          const color = (cat && cat.color) || "#64748b";
+          const label = cat ? `${cat.icon || "📦"} ${cat.name}` : "Без категории";
+          const share = total > 0 ? ((Number(c.amount) || 0) / total) * 100 : 0;
+          return `
+            <div class="budget-top-row">
+              <span class="budget-top-label"><i class="dot" style="background:${escapeHtml(color)}"></i>${escapeHtml(label)}</span>
+              <span class="budget-top-value">${fmtMoney(c.amount)} · ${fmtPct(share)}</span>
+            </div>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function renderBudgetReports() {
+  const el = document.getElementById("budget-reports-body");
+  if (!el) return;
+  const data = budgetReportsData;
+  if (!data) {
+    el.innerHTML = "";
+    return;
+  }
+  const cats = new Map((data.categories || []).map((c) => [Number(c.id), c]));
+  const s = data.summary || {};
+  const prev = (data.previous && data.previous.summary) || {};
+  const monthTitle = fmtMonthTitle(data.month);
+  const prevMonth = (data.previous && data.previous.month) || shiftMonthKey(data.month, -1);
+  const prevTitle = fmtMonthTitle(prevMonth);
+  const prevHasData = Number(prev.transactions_count) > 0;
+  const trend = data.trend || { months: [], totals: {} };
+  const totals = trend.totals || {};
+  const rate = s.savings_rate;
+
+  const compareCard = prevHasData
+    ? `
+      <div class="card budget-compare">
+        <h3>Сравнение с прошлым месяцем · ${escapeHtml(prevTitle)}</h3>
+        <div class="row"><span>Доходы</span><span>${fmtMoney(s.income)} · ${budgetDeltaHtml(s.income, prev.income)}</span></div>
+        <div class="row"><span>Расходы</span><span>${fmtMoney(s.expense)} · ${budgetDeltaHtml(s.expense, prev.expense, { invert: true })}</span></div>
+        <div class="row"><span>Остаток</span><span>${fmtSignedMoney(s.balance)} · ${budgetDeltaHtml(s.balance, prev.balance)}</span></div>
+        <div class="row"><span>Норма сбережений</span><span>${rate === null || rate === undefined ? "—" : fmtPct(rate)}${
+          prev.savings_rate === null || prev.savings_rate === undefined
+            ? ""
+            : ` <span class="muted-small">было ${fmtPct(prev.savings_rate)}</span>`
+        }</span></div>
+      </div>
+    `
+    : `
+      <div class="card budget-compare">
+        <h3>Сравнение с прошлым месяцем</h3>
+        <div class="muted-small">В ${escapeHtml(prevTitle)} операций не было — сравнивать не с чем.</div>
+      </div>
+    `;
+
+  el.innerHTML = `
+    <div class="chart-block">
+      <div class="chart-header">
+        <h2>Доходы и расходы по месяцам</h2>
+        <div class="chart-legend">
+          <span><i class="dot" style="background: var(--green)"></i>доходы</span>
+          <span><i class="dot" style="background: var(--red)"></i>расходы</span>
+        </div>
+      </div>
+      <div class="chart-wrap" id="budget-trend-wrap">
+        <svg id="budget-trend-chart" class="chart-svg" viewBox="0 0 800 240" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+      <div class="chart-empty" id="budget-trend-empty" hidden>
+        Пока нет операций за выбранный период — добавьте доходы и расходы, и здесь появится динамика.
+      </div>
+      <div class="muted-small budget-trend-totals">
+        За ${Number(totals.months_count) || budgetReportsMonths} мес: доходы ${fmtMoney(totals.income)} ·
+        расходы ${fmtMoney(totals.expense)} · остаток ${fmtSignedMoney(totals.balance)}${
+          totals.savings_rate === null || totals.savings_rate === undefined
+            ? ""
+            : ` · норма сбережений ${fmtPct(totals.savings_rate)}`
+        }
+      </div>
+    </div>
+    ${compareCard}
+    <div class="cards budget-report-cards">
+      ${budgetExpenseDonut(s.expense_categories || [], cats, monthTitle)}
+      ${budgetTopCategoriesCard(s.expense_categories || [], cats, monthTitle)}
+    </div>
+  `;
+  renderBudgetTrendChart(trend.months || []);
+}
+
+/** Столбчатая диаграмма доходов (зелёный) и расходов (красный) по месяцам. */
+function renderBudgetTrendChart(rowsInput) {
+  const svg = document.getElementById("budget-trend-chart");
+  const wrap = document.getElementById("budget-trend-wrap");
+  const empty = document.getElementById("budget-trend-empty");
+  if (!svg || !wrap || !empty) return;
+  const rows = rowsInput || [];
+  const hasData = rows.some((m) => Number(m.income) > 0 || Number(m.expense) > 0);
+  if (!rows.length || !hasData) {
+    svg.innerHTML = "";
+    wrap.hidden = true;
+    empty.hidden = false;
+    return;
+  }
+  wrap.hidden = false;
+  empty.hidden = true;
+
+  const W = 800;
+  const H = 240;
+  const PAD = { top: 16, right: 16, bottom: 34, left: 56 };
+  const innerW = W - PAD.left - PAD.right;
+  const innerH = H - PAD.top - PAD.bottom;
+
+  const maxValue = Math.max(
+    ...rows.map((m) => Math.max(Number(m.income) || 0, Number(m.expense) || 0)),
+    1
+  );
+  const maxY = maxValue * 1.1;
+  const slot = innerW / rows.length;
+  const barW = Math.min(slot * 0.34, 26);
+  const xAt = (i) => PAD.left + slot * (i + 0.5);
+  const yAt = (v) => PAD.top + innerH - (v / maxY) * innerH;
+
+  let gridSvg = "";
+  for (let i = 0; i <= 4; i++) {
+    const py = yAt((maxY * i) / 4);
+    gridSvg += `<line class="chart-grid" x1="${PAD.left}" y1="${py}" x2="${W - PAD.right}" y2="${py}" />`;
+    gridSvg += `<text class="chart-axis-label" x="${PAD.left - 6}" y="${py + 4}" text-anchor="end">${fmtShortMoney((maxY * i) / 4)}</text>`;
+  }
+
+  let barsSvg = "";
+  let labelsSvg = "";
+  const labelStep = rows.length > 12 ? 2 : 1;
+  rows.forEach((m, i) => {
+    const cx = xAt(i);
+    const base = yAt(0);
+    const income = Number(m.income) || 0;
+    const expense = Number(m.expense) || 0;
+    if (income > 0) {
+      const yInc = yAt(income);
+      barsSvg += `<rect class="chart-bar-income" x="${cx - barW - 1}" y="${yInc}" width="${barW}" height="${Math.max(1, base - yInc)}" rx="3" />`;
+    }
+    if (expense > 0) {
+      const yExp = yAt(expense);
+      barsSvg += `<rect class="chart-bar-expense" x="${cx + 1}" y="${yExp}" width="${barW}" height="${Math.max(1, base - yExp)}" rx="3" />`;
+    }
+    if (i % labelStep === 0) {
+      labelsSvg += `<text class="chart-axis-label" x="${cx}" y="${H - 10}" text-anchor="middle">${fmtMonthShort(m.month)}</text>`;
+    }
+  });
+
+  svg.innerHTML = `${gridSvg}${barsSvg}${labelsSvg}`;
+
+  attachIndexHover(svg, {
+    count: rows.length,
+    xAt,
+    W,
+    H,
+    PAD,
+    render: (i) => {
+      const m = rows[i];
+      const balance = Number(m.balance) || 0;
+      return {
+        x: xAt(i),
+        y: yAt(Math.max(Number(m.income) || 0, Number(m.expense) || 0)),
+        guide: true,
+        marker: false,
+        title: fmtMonthTitle(m.month),
+        lines: [
+          `Доходы: ${fmtShortMoney(m.income)} ₽`,
+          `Расходы: ${fmtShortMoney(m.expense)} ₽`,
+          `Остаток: ${balance > 0 ? "+" : ""}${fmtShortMoney(balance)} ₽`,
+        ],
+      };
+    },
+  });
+}
+
+function initBudget() {
+  const prev = document.getElementById("budget-prev-month");
+  if (prev) prev.addEventListener("click", () => shiftBudgetMonth(-1));
+  const next = document.getElementById("budget-next-month");
+  if (next) next.addEventListener("click", () => shiftBudgetMonth(1));
+
+  const subtabs = document.getElementById("budget-subtabs");
+  if (subtabs) {
+    subtabs.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-budget-view]");
+      if (btn) setBudgetView(btn.dataset.budgetView);
+    });
+  }
+
+  const addExpense = document.getElementById("budget-add-expense");
+  if (addExpense) addExpense.addEventListener("click", () => openBudgetForm("expense"));
+  const addIncome = document.getElementById("budget-add-income");
+  if (addIncome) addIncome.addEventListener("click", () => openBudgetForm("income"));
+
+  const form = document.getElementById("budget-tx-form");
+  if (form) {
+    form.addEventListener("submit", submitBudgetTransaction);
+    form.addEventListener("click", (e) => {
+      const typeBtn = e.target.closest("[data-tx-type]");
+      if (typeBtn) {
+        setBudgetFormType(typeBtn.dataset.txType, null);
+        return;
+      }
+      const chip = e.target.closest("[data-category-chip]");
+      if (chip) {
+        budgetFormCategoryId = Number(chip.dataset.categoryChip);
+        renderBudgetCategoryPicker();
+        return;
+      }
+      const quick = e.target.closest("[data-tx-date-quick]");
+      if (quick) {
+        const dateInput = document.getElementById("budget-tx-date");
+        if (dateInput) {
+          dateInput.value =
+            quick.dataset.txDateQuick === "yesterday" ? addDays(todayStr(), -1) : todayStr();
+        }
+      }
+    });
+  }
+  const cancel = document.getElementById("budget-tx-cancel");
+  if (cancel) cancel.addEventListener("click", closeBudgetForm);
+  const del = document.getElementById("budget-tx-delete");
+  if (del) del.addEventListener("click", deleteBudgetTransaction);
+
+  const search = document.getElementById("budget-search");
+  if (search) {
+    search.addEventListener("input", () => {
+      budgetSearch = search.value || "";
+      renderBudgetTransactions();
+    });
+  }
+  const typeFilter = document.getElementById("budget-type-filter");
+  if (typeFilter) {
+    typeFilter.addEventListener("change", () => {
+      budgetTxTypeFilter = typeFilter.value;
+      renderBudgetTransactions();
+    });
+  }
+
+  const txList = document.getElementById("budget-tx-list");
+  if (txList) {
+    txList.addEventListener("click", (e) => {
+      const row = e.target.closest("[data-budget-tx]");
+      if (!row || !budgetData) return;
+      const tx = (budgetData.transactions || []).find(
+        (t) => Number(t.id) === Number(row.dataset.budgetTx)
+      );
+      if (tx) openBudgetForm(tx.type, tx);
+    });
+  }
+  const limitForm = document.getElementById("budget-limit-form");
+  if (limitForm) limitForm.addEventListener("submit", submitBudgetLimit);
+  const limitSel = document.getElementById("budget-limit-category");
+  if (limitSel) limitSel.addEventListener("change", fillBudgetLimitAmount);
+
+  const limitsList = document.getElementById("budget-limits-list");
+  if (limitsList) {
+    limitsList.addEventListener("click", (e) => {
+      const editBtn = e.target.closest("[data-limit-edit]");
+      if (editBtn) {
+        const sel = document.getElementById("budget-limit-category");
+        if (sel) {
+          sel.value = editBtn.dataset.limitEdit;
+          fillBudgetLimitAmount();
+        }
+        const amountInput = document.getElementById("budget-limit-amount");
+        if (amountInput) {
+          amountInput.focus({ preventScroll: true });
+          amountInput.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        return;
+      }
+      const delBtn = e.target.closest("[data-limit-delete]");
+      if (delBtn) deleteBudgetLimit(delBtn.dataset.limitDelete);
+    });
+  }
+
+  const catForm = document.getElementById("budget-category-form");
+  if (catForm) catForm.addEventListener("submit", submitBudgetCategory);
+  const catCancel = document.getElementById("budget-category-cancel");
+  if (catCancel) catCancel.addEventListener("click", resetBudgetCategoryForm);
+
+  const catList = document.getElementById("budget-categories-list");
+  if (catList) {
+    catList.addEventListener("click", (e) => {
+      const editBtn = e.target.closest("[data-category-edit]");
+      if (editBtn) {
+        const cat = budgetCategoryMap().get(Number(editBtn.dataset.categoryEdit)) || null;
+        if (cat) fillBudgetCategoryForm(cat);
+        return;
+      }
+      const delBtn = e.target.closest("[data-category-delete]");
+      if (delBtn) {
+        deleteBudgetCategory(delBtn.dataset.categoryDelete);
+        return;
+      }
+      const unBtn = e.target.closest("[data-category-unarchive]");
+      if (unBtn) unarchiveBudgetCategory(unBtn.dataset.categoryUnarchive);
+    });
+  }
+
+  const reportsMonths = document.getElementById("budget-reports-months");
+  if (reportsMonths) {
+    reportsMonths.addEventListener("change", () => {
+      const value = Number(reportsMonths.value);
+      budgetReportsMonths = value === 6 ? 6 : 12;
+      loadBudgetReports();
+    });
+  }
+}
+
+// ---------- Импорт банковских выписок ----------
+
+const statementState = {
+  pages: null,
+  statement: null,
+  preview: null,
+  filename: "",
+  formatId: "",
+  mapping: {},
+  accountId: undefined,
+  adjust: null,
+  skipSimilar: true,
+  result: null,
+  imports: [],
+};
+
+function fmtDateTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function maskAccount(num) {
+  const digits = String(num || "").replace(/\D+/g, "");
+  if (!digits) return "";
+  return digits.length > 4 ? `…${digits.slice(-4)}` : digits;
+}
+
+function fmtStatementPeriod(period) {
+  if (!period || (!period.from && !period.to)) return "";
+  return `${period.from ? fmtDate(period.from) : "…"} — ${period.to ? fmtDate(period.to) : "…"}`;
+}
+
+function setStatementStatus(text, kind = "") {
+  const el = document.getElementById("statement-status");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = "muted-small" + (kind ? ` ${kind}` : "");
+}
+
+function resetStatementState() {
+  statementState.pages = null;
+  statementState.statement = null;
+  statementState.preview = null;
+  statementState.filename = "";
+  statementState.formatId = "";
+  statementState.mapping = {};
+  statementState.accountId = undefined;
+  statementState.adjust = null;
+  statementState.result = null;
+  const file = document.getElementById("statement-file");
+  if (file) file.value = "";
+}
+
+function renderStatementFormats() {
+  const sel = document.getElementById("statement-format");
+  if (!sel) return;
+  const formats = listStatementFormats();
+  sel.innerHTML =
+    '<option value="">Определить автоматически</option>' +
+    formats
+      .map((f) => `<option value="${escapeHtml(f.id)}">${escapeHtml(f.title)}</option>`)
+      .join("");
+  sel.value = statementState.formatId || "";
+}
+
+function openStatementModal() {
+  const modal = document.getElementById("statement-modal");
+  if (!modal) return;
+  resetStatementState();
+  setStatementStatus("");
+  modal.hidden = false;
+  document.body.classList.add("modal-open");
+  renderStatementFormats();
+  renderStatement();
+  loadStatementImports();
+}
+
+function closeStatementModal() {
+  const modal = document.getElementById("statement-modal");
+  if (modal) modal.hidden = true;
+  document.body.classList.remove("modal-open");
+}
+
+async function loadStatementImports() {
+  try {
+    const list = await api("/api/statements/imports");
+    statementState.imports = Array.isArray(list) ? list : [];
+  } catch (e) {
+    statementState.imports = [];
+  }
+  renderStatementImports();
+}
+
+function renderStatementImports() {
+  const el = document.getElementById("statement-imports");
+  if (!el) return;
+  const list = (statementState.imports || []).slice(0, 5);
+  if (!list.length) {
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = `
+    <details class="statement-history">
+      <summary>Последние импорты (${list.length})</summary>
+      ${list
+        .map((rec) => {
+          const c = rec.counts || {};
+          const where = rec.target === "savings" ? rec.account_name || "вклад" : "бюджет";
+          const b = rec.budget || null;
+          const bits = [
+            fmtDateTime(rec.at),
+            where,
+            `+${c.added || 0}`,
+            b && b.added ? `в бюджет +${b.added}` : "",
+            c.duplicates ? `дублей ${c.duplicates}` : "",
+            c.skipped ? `пропущено ${c.skipped}` : "",
+          ].filter(Boolean);
+          return `
+            <div class="row statement-import-row">
+              <span>
+                <b>${escapeHtml(rec.bankTitle || rec.bank || "")}</b>
+                <span class="muted-small">${escapeHtml(bits.join(" · "))}</span>
+              </span>
+              <button type="button" class="link-btn danger-link" data-statement-undo="${escapeHtml(rec.id)}">Отменить</button>
+            </div>`;
+        })
+        .join("")}
+    </details>
+  `;
+}
+
+async function handleStatementFile(file) {
+  if (!file) return;
+  resetStatementState();
+  statementState.filename = file.name || "statement.pdf";
+  setStatementStatus("Читаю PDF…");
+  renderStatement();
+  try {
+    const buf = await file.arrayBuffer();
+    const { pages } = await extractPdfText(buf);
+    statementState.pages = pages;
+    await parseStatementFromPages();
+  } catch (e) {
+    setStatementStatus("Ошибка: " + (e && e.message ? e.message : String(e)), "negative");
+    renderStatement();
+  }
+}
+
+async function parseStatementFromPages() {
+  if (!statementState.pages) return;
+  const sel = document.getElementById("statement-format");
+  const formatId = (sel && sel.value) || null;
+  statementState.formatId = formatId || "";
+  statementState.statement = null;
+  statementState.preview = null;
+  statementState.mapping = {};
+  statementState.accountId = undefined;
+  statementState.adjust = null;
+  statementState.result = null;
+  setStatementStatus("Разбираю выписку…");
+  renderStatement();
+  try {
+    statementState.statement = parseStatement(statementState.pages, formatId);
+    await refreshStatementPreview();
+  } catch (e) {
+    setStatementStatus(
+      "Не удалось разобрать выписку: " + (e && e.message ? e.message : String(e)),
+      "negative"
+    );
+    renderStatement();
+  }
+}
+
+async function refreshStatementPreview() {
+  if (!statementState.statement) {
+    renderStatement();
+    return;
+  }
+  try {
+    const preview = await api("/api/statements/preview", {
+      method: "POST",
+      body: JSON.stringify({
+        statement: statementState.statement,
+        options: {
+          mapping: statementState.mapping,
+          account_id: statementState.accountId,
+          skip_similar: statementState.skipSimilar,
+        },
+      }),
+    });
+    statementState.preview = preview;
+    if (preview.mapping) statementState.mapping = { ...preview.mapping };
+    setStatementStatus("");
+  } catch (e) {
+    setStatementStatus(
+      "Ошибка предпросмотра: " + (e && e.message ? e.message : String(e)),
+      "negative"
+    );
+  }
+  renderStatement();
+}
+
+function renderStatement() {
+  const previewEl = document.getElementById("statement-preview");
+  if (!previewEl) return;
+  if (statementState.result) {
+    previewEl.innerHTML = statementResultHtml();
+    return;
+  }
+  if (!statementState.statement) {
+    previewEl.innerHTML = "";
+    return;
+  }
+  if (!statementState.preview) {
+    previewEl.innerHTML = '<div class="muted-small">Готовлю предпросмотр…</div>';
+    return;
+  }
+  previewEl.innerHTML = statementPreviewHtml(statementState.preview);
+}
+
+function statementTargetHtml(p) {
+  if (p.target === "savings") {
+    const accounts = p.accounts || [];
+    const opts = accounts
+      .map((a) => {
+        const label = `${a.name}${a.bank ? ` · ${a.bank}` : ""}${
+          a.account_number ? ` · счёт ${maskAccount(a.account_number)}` : ""
+        }`;
+        const sel = Number(p.account_id) === Number(a.id) ? "selected" : "";
+        return `<option value="${a.id}" ${sel}>${escapeHtml(label)}</option>`;
+      })
+      .join("");
+    const createSelected = p.account_id === null || p.account_id === undefined;
+    const adjust = p.adjust || {};
+    const adjustChecked = statementState.adjust === null ? !!adjust.suggested : !!statementState.adjust;
+    const createInfo = p.create_suggested || {};
+    let inner = `<div class="muted-small statement-hint">Новый счёт: «${escapeHtml(
+      createInfo.name || ""
+    )}», банк ${escapeHtml(createInfo.bank || "")}, открыт ${fmtDate(
+      createInfo.opened_at
+    )}, начальный остаток ${fmtMoney(
+      createInfo.initial_amount
+    )}. Ставку и капитализацию зададите в карточке счёта после импорта.</div>`;
+    if (!createSelected && adjust.current) {
+      inner = `
+        <label class="checkbox-label">
+          <input type="checkbox" id="statement-adjust" ${adjustChecked ? "checked" : ""} />
+          Пересчитать начальный остаток (${fmtMoney(adjust.initial_amount)}) и дату открытия (${fmtDate(
+        adjust.opened_at
+      )}) по выписке
+        </label>
+        <div class="muted-small statement-hint">Сейчас в счёте: ${fmtMoney(
+          adjust.current.initial_amount
+        )} на ${fmtDate(
+        adjust.current.opened_at
+      )}. Если не пересчитывать, операции добавятся к текущему остатку.</div>`;
+    }
+    const budgetBlock = p.budget
+      ? `<div class="statement-block">
+          <div class="field-label">Также в бюджет — переводы другим людям и оплаты (категории можно поменять):</div>
+          ${statementBudgetGroupsHtml(p.budget)}
+        </div>`
+      : "";
+    return `
+      <div class="statement-block">
+        <label>Куда добавить операции:
+          <select id="statement-account">
+            ${opts}
+            <option value="" ${createSelected ? "selected" : ""}>— Создать новый счёт —</option>
+          </select>
+        </label>
+        ${inner}
+      </div>
+      ${budgetBlock}`;
+  }
+  if (p.target === "budget") {
+    return `
+      <div class="statement-block">
+        <div class="field-label">Категории бюджета (можно поменять для каждой группы):</div>
+        ${statementBudgetGroupsHtml(p)}
+      </div>`;
+  }
+  return "";
+}
+
+function statementBudgetGroupsHtml(part) {
+  const cats = part.categories || [];
+  const groups = (part.groups || [])
+    .map((g) => {
+      const kind = g.direction === "in" ? "income" : "expense";
+      const options =
+        `<option value="0"${!g.category_id ? " selected" : ""}>— не импортировать —</option>` +
+        cats
+          .filter((c2) => c2.kind === kind)
+          .map((c2) => {
+            const label = `${c2.icon || ""} ${c2.name}`.trim();
+            const sel = Number(g.category_id) === Number(c2.id) ? "selected" : "";
+            return `<option value="${c2.id}" ${sel}>${escapeHtml(label)}</option>`;
+          })
+          .join("");
+      const sample = g.sample ? ` · ${escapeHtml(String(g.sample).slice(0, 60))}` : "";
+      return `
+        <div class="statement-group">
+          <div class="statement-group-info">
+            <b>${escapeHtml(g.title)}${g.direction === "in" ? " (доход)" : " (расход)"}</b>
+            <span class="muted-small">${g.count} оп. · ${fmtMoney(g.total)}${sample}</span>
+          </div>
+          <select data-statement-group="${escapeHtml(g.key)}">${options}</select>
+        </div>`;
+    })
+    .join("");
+  return `<div class="statement-groups">${groups || '<div class="muted-small">Новых операций нет</div>'}</div>`;
+}
+
+function statementOpsHtml(p) {
+  const ops = p.operations || [];
+  return ops
+    .map((op) => {
+      const sign = op.direction === "in" ? "+" : "−";
+      const status = !op.fresh ? "уже есть" : p.target === "budget" && !op.category_id ? "пропуск" : "";
+      const note = op.note || op.bank_category || "";
+      return `
+        <div class="statement-op${op.fresh ? "" : " dup"}">
+          <span class="statement-op-date">${fmtDate(op.date)}${op.time ? ` ${escapeHtml(op.time)}` : ""}</span>
+          <span class="statement-op-note">${escapeHtml(note)}${
+        status ? ` <span class="tag">${escapeHtml(status)}</span>` : ""
+      }</span>
+          <span class="statement-op-amt ${op.direction === "in" ? "positive" : "negative"}">${sign}${fmtMoney(op.amount)}</span>
+        </div>`;
+    })
+    .join("");
+}
+
+function statementPreviewHtml(p) {
+  const s = p.statement || {};
+  const acc = s.account || {};
+  const bal = s.balances || {};
+  const c = p.counts || {};
+
+  const accBits = [];
+  if (acc.number) accBits.push(`счёт ${maskAccount(acc.number)}`);
+  if (acc.label) accBits.push(escapeHtml(acc.label));
+  if (acc.owner) accBits.push(escapeHtml(acc.owner));
+
+  const balBits = [];
+  if (bal.opening !== null && bal.opening !== undefined) balBits.push(`на начало ${fmtMoney(bal.opening)}`);
+  if (bal.closing !== null && bal.closing !== undefined) balBits.push(`на конец ${fmtMoney(bal.closing)}`);
+  if (bal.income_total !== null && bal.income_total !== undefined) balBits.push(`поступления ${fmtMoney(bal.income_total)}`);
+  if (bal.expense_total !== null && bal.expense_total !== undefined) balBits.push(`списания ${fmtMoney(bal.expense_total)}`);
+
+  const warnings = (s.warnings || [])
+    .map((w) => `<div class="statement-warning">⚠ ${escapeHtml(w)}</div>`)
+    .join("");
+  const already = p.already_imported
+    ? `<div class="statement-note">Этот файл уже импортировался ${escapeHtml(
+        fmtDateTime(p.already_imported.at)
+      )} — повторно добавятся только новые операции.</div>`
+    : "";
+
+  const ops = p.operations || [];
+  const budgetCounts = p.budget ? p.budget.counts || {} : null;
+  const toImport =
+    p.target === "budget"
+      ? c.to_import || 0
+      : (c.fresh || 0) + (budgetCounts ? budgetCounts.to_import || 0 : 0);
+  const canImport = toImport > 0;
+  const periodText = fmtStatementPeriod(s.period);
+  return `
+    <div class="card statement-card">
+      <h3>${escapeHtml(s.bankTitle || "")} — ${escapeHtml(s.title || "")}</h3>
+      <div class="muted-small">${escapeHtml(accBits.join(" · "))}</div>
+      ${periodText ? `<div class="row"><span>Период</span><span>${escapeHtml(periodText)}</span></div>` : ""}
+      ${balBits.length ? `<div class="row"><span>По выписке</span><span>${escapeHtml(balBits.join(" · "))}</span></div>` : ""}
+      <div class="row"><span>Операций в выписке</span><span>${c.total || 0}</span></div>
+      <div class="row"><span>Новых</span><span class="positive">${c.fresh || 0}</span></div>
+      <div class="row"><span>Уже есть (дубли)</span><span>${c.duplicates || 0}</span></div>
+      ${p.target === "budget" && c.skipped ? `<div class="row"><span>Пропустить по правилам</span><span>${c.skipped}</span></div>` : ""}
+      ${
+        budgetCounts
+          ? `<div class="row"><span>Также в бюджет (переводы другим людям и оплаты)</span><span>${
+              budgetCounts.to_import || 0
+            }</span></div>`
+          : ""
+      }
+      ${already}
+      ${warnings}
+      ${statementTargetHtml(p)}
+      ${ops.length ? `<details class="statement-ops"><summary>Список операций (${ops.length})</summary><div class="statement-ops-list">${statementOpsHtml(p)}</div></details>` : ""}
+      <div class="toolbar statement-actions">
+        <button type="button" id="statement-apply" class="primary" ${canImport ? "" : "disabled"}>${
+    canImport ? `Импортировать ${toImport}` : "Нечего импортировать"
+  }</button>
+        <button type="button" data-statement-close>Отмена</button>
+      </div>
+    </div>
+  `;
+}
+
+function statementResultHtml() {
+  const r = statementState.result;
+  const where = r.target === "savings" ? `во вклад «${escapeHtml(r.account_name || "")}»` : "в бюджет";
+  return `
+    <div class="card statement-result">
+      <h3>Импорт выполнен</h3>
+      <div class="row"><span>Добавлено ${where}</span><span class="positive">${r.counts.added || 0}</span></div>
+      <div class="row"><span>Пропущено дублей</span><span>${r.counts.duplicates || 0}</span></div>
+      ${r.counts.skipped ? `<div class="row"><span>Пропущено по правилам</span><span>${r.counts.skipped}</span></div>` : ""}
+      ${
+        r.budget
+          ? `<div class="row"><span>Также добавлено в бюджет</span><span class="positive">${r.budget.added || 0}</span></div>`
+          : ""
+      }
+      ${
+        r.budget && r.budget.skipped
+          ? `<div class="row"><span>В бюджет пропущено по правилам</span><span>${r.budget.skipped}</span></div>`
+          : ""
+      }
+      <div class="toolbar">
+        <button type="button" class="primary" data-statement-close>Готово</button>
+        <button type="button" class="danger" data-statement-undo="${escapeHtml(r.batch_id)}">Отменить импорт</button>
+      </div>
+    </div>
+  `;
+}
+
+async function refreshAfterStatementImport(result) {
+  try {
+    if (!result || result.target === "savings") await loadSavings();
+    if (!result || result.target === "budget" || (result.budget && result.budget.added)) {
+      await loadBudget();
+    }
+    await loadSummary();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function applyStatementImportUi() {
+  if (!statementState.statement || !statementState.preview) return;
+  const btn = document.getElementById("statement-apply");
+  if (btn) btn.disabled = true;
+  const p = statementState.preview;
+  const adjust =
+    statementState.adjust === null ? !!(p.adjust && p.adjust.suggested) : !!statementState.adjust;
+  try {
+    const result = await api("/api/statements/import", {
+      method: "POST",
+      body: JSON.stringify({
+        statement: statementState.statement,
+        options: {
+          account_id: statementState.accountId,
+          adjust,
+          mapping: statementState.mapping,
+          skip_similar: statementState.skipSimilar,
+          filename: statementState.filename,
+        },
+      }),
+    });
+    statementState.result = result;
+    const budgetAdded = (result.budget && result.budget.added) || 0;
+    toast(
+      result.target === "savings"
+        ? `Добавлено во вклад: ${result.counts.added}${
+            budgetAdded ? `, в бюджет: ${budgetAdded}` : ""
+          }`
+        : `Добавлено в бюджет: ${result.counts.added}`,
+      3500
+    );
+    renderStatement();
+    await loadStatementImports();
+    await refreshAfterStatementImport(result);
+  } catch (e) {
+    toast("Ошибка импорта: " + (e && e.message ? e.message : String(e)), 5000);
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function undoStatementImportUi(batchId) {
+  try {
+    const res = await api("/api/statements/undo", {
+      method: "POST",
+      body: JSON.stringify({ batch_id: batchId }),
+    });
+    toast(`Импорт отменён: удалено операций ${res.removed}`, 3500);
+    if (statementState.result && statementState.result.batch_id === batchId) {
+      statementState.result = null;
+    }
+    await loadStatementImports();
+    await refreshAfterStatementImport(null);
+    if (statementState.statement) await refreshStatementPreview();
+    else renderStatement();
+  } catch (e) {
+    toast("Ошибка отмены: " + (e && e.message ? e.message : String(e)), 5000);
+  }
+}
+
+function initStatements() {
+  const pick = document.getElementById("statement-pick");
+  const file = document.getElementById("statement-file");
+  if (pick && file) {
+    pick.addEventListener("click", () => file.click());
+    file.addEventListener("change", () => {
+      const f = file.files && file.files[0];
+      file.value = "";
+      if (f) handleStatementFile(f);
+    });
+  }
+  const closeBtn = document.getElementById("statement-close");
+  if (closeBtn) closeBtn.addEventListener("click", closeStatementModal);
+
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-statement-open]") || e.target.id === "budget-import-statement") {
+      openStatementModal();
+      return;
+    }
+    if (e.target.closest("[data-statement-close]")) {
+      closeStatementModal();
+      return;
+    }
+    const applyBtn = e.target.closest("#statement-apply");
+    if (applyBtn) {
+      applyStatementImportUi();
+      return;
+    }
+    const undoBtn = e.target.closest("[data-statement-undo]");
+    if (undoBtn) undoStatementImportUi(undoBtn.dataset.statementUndo);
+  });
+
+  document.addEventListener("change", (e) => {
+    const t = e.target;
+    if (!t) return;
+    if (t.id === "statement-format") {
+      if (statementState.pages) parseStatementFromPages();
+      return;
+    }
+    if (t.id === "statement-account") {
+      statementState.accountId = t.value === "" ? null : Number(t.value);
+      statementState.adjust = null;
+      refreshStatementPreview();
+      return;
+    }
+    if (t.id === "statement-adjust") {
+      statementState.adjust = t.checked;
+      return;
+    }
+    if (t.dataset && t.dataset.statementGroup) {
+      statementState.mapping = {
+        ...statementState.mapping,
+        [t.dataset.statementGroup]: Number(t.value) || 0,
+      };
+      refreshStatementPreview();
+    }
+  });
+}
+
+// ---------- Инициализация ----------
+
 // ---------- Инициализация ----------
 
 initInstrumentsSorting();
@@ -2865,6 +4500,8 @@ initInstrumentDrilldown();
 initInstAccountChips();
 initInstTypeFilter();
 initSavings();
+initBudget();
+initStatements();
 
 const ready = isLocalMode() ? seedDefaults().catch(() => {}) : Promise.resolve();
 

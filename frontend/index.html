@@ -22,12 +22,13 @@
   </header>
 
   <nav class="tabs">
-    <button data-tab="dashboard" class="active">Дашборд</button>
-    <button data-tab="instruments">Инструменты</button>
-    <button data-tab="savings">Вклады</button>
-    <button data-tab="calendar">Календарь</button>
-    <button data-tab="calculator">Калькулятор</button>
-    <button data-tab="settings">Настройки</button>
+    <button data-tab="dashboard" class="active" title="Дашборд"><span class="tab-full">Дашборд</span><span class="tab-short">Обзор</span></button>
+    <button data-tab="instruments" title="Инструменты"><span class="tab-full">Инструменты</span><span class="tab-short">Бумаги</span></button>
+    <button data-tab="savings" title="Вклады"><span class="tab-full">Вклады</span><span class="tab-short">Вклады</span></button>
+    <button data-tab="budget" title="Бюджет"><span class="tab-full">Бюджет</span><span class="tab-short">Бюджет</span></button>
+    <button data-tab="calendar" title="Календарь"><span class="tab-full">Календарь</span><span class="tab-short">Выплаты</span></button>
+    <button data-tab="calculator" title="Калькулятор"><span class="tab-full">Калькулятор</span><span class="tab-short">Расчёт</span></button>
+    <button data-tab="settings" title="Настройки"><span class="tab-full">Настройки</span><span class="tab-short">Настр.</span></button>
   </nav>
 
   <main>
@@ -151,6 +152,18 @@
     <section id="tab-savings" class="tab">
       <div id="savings-summary" class="cards"></div>
 
+      <div class="card statement-entry">
+        <div class="card-head-row">
+          <h3>Импорт выписки банка</h3>
+          <button type="button" class="link-btn" data-statement-open>Загрузить выписку →</button>
+        </div>
+        <div class="muted-small">
+          PDF-выписка по вкладу или накопительному счёту (ДОМ.РФ и др.) — операции
+          добавятся к выбранному счёту, а переводы другим людям и оплаты через СБП —
+          ещё и в бюджет; дубликаты не появятся.
+        </div>
+      </div>
+
       <h2>Добавить счёт или вклад</h2>
       <p class="muted-small">
         Синхронизации с банками нет — сумму, ставку и операции вводите вручную.
@@ -206,6 +219,148 @@
         </div>
       </form>
       <div id="savings-list"></div>
+    </section>
+
+    <!-- БЮДЖЕТ: ДОХОДЫ И РАСХОДЫ -->
+    <section id="tab-budget" class="tab">
+      <div class="month-nav">
+        <button type="button" id="budget-prev-month" title="Предыдущий месяц" aria-label="Предыдущий месяц">‹</button>
+        <div id="budget-month-label" class="month-label"></div>
+        <button type="button" id="budget-next-month" title="Следующий месяц" aria-label="Следующий месяц">›</button>
+      </div>
+
+      <div class="subtabs" id="budget-subtabs" role="group" aria-label="Разделы бюджета">
+        <button type="button" data-budget-view="operations" class="active" aria-pressed="true">Операции</button>
+        <button type="button" data-budget-view="limits" aria-pressed="false">Бюджеты</button>
+        <button type="button" data-budget-view="reports" aria-pressed="false">Отчёты</button>
+      </div>
+
+      <!-- Операции месяца -->
+      <div id="budget-operations-view">
+        <div id="budget-summary" class="cards budget-cards"></div>
+
+        <div class="toolbar budget-actions">
+          <button type="button" id="budget-add-expense" class="primary">− Расход</button>
+          <button type="button" id="budget-add-income">+ Доход</button>
+          <button type="button" id="budget-import-statement">Импорт выписки</button>
+        </div>
+
+        <form id="budget-tx-form" class="form budget-tx-form" hidden>
+          <div class="segmented" role="group" aria-label="Тип операции">
+            <button type="button" data-tx-type="expense" class="active" aria-pressed="true">Расход</button>
+            <button type="button" data-tx-type="income" aria-pressed="false">Доход</button>
+          </div>
+          <label>Сумма, ₽:
+            <input id="budget-tx-amount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0" autocomplete="off" />
+          </label>
+          <div>
+            <div class="field-label">Категория</div>
+            <div id="budget-tx-categories" class="category-picker" role="group" aria-label="Категории"></div>
+          </div>
+          <div class="form-grid">
+            <label>Дата:
+              <input id="budget-tx-date" type="date" />
+            </label>
+            <div class="date-quick" role="group" aria-label="Быстрый выбор даты">
+              <button type="button" data-tx-date-quick="today">Сегодня</button>
+              <button type="button" data-tx-date-quick="yesterday">Вчера</button>
+            </div>
+          </div>
+          <label>Комментарий:
+            <input id="budget-tx-note" type="text" maxlength="200" placeholder="необязательно" autocomplete="off" />
+          </label>
+          <div class="toolbar">
+            <button type="submit" id="budget-tx-submit" class="primary">Добавить</button>
+            <button type="button" id="budget-tx-cancel" hidden>Отмена</button>
+            <button type="button" id="budget-tx-delete" class="danger" hidden>Удалить</button>
+          </div>
+        </form>
+
+        <div class="toolbar budget-filters">
+          <label class="inst-search">Поиск:
+            <input id="budget-search" type="search" placeholder="Категория или комментарий" autocomplete="off" />
+          </label>
+          <label>Тип:
+            <select id="budget-type-filter">
+              <option value="all">Все</option>
+              <option value="expense">Расходы</option>
+              <option value="income">Доходы</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="budget-tx-list"></div>
+      </div>
+      <!-- Бюджеты (лимиты) и категории -->
+      <div id="budget-limits-view" hidden>
+        <div id="budget-limits-summary" class="cards budget-cards"></div>
+        <h2>Лимиты на месяц</h2>
+        <p class="muted-small">
+          Лимит повторяется каждый месяц. «Потрачено» считается по операциям
+          выбранного месяца — переключайте месяц стрелками сверху.
+        </p>
+        <form id="budget-limit-form" class="form budget-limit-form">
+          <div class="form-grid">
+            <label>Категория расходов:
+              <select id="budget-limit-category"></select>
+            </label>
+            <label>Лимит в месяц, ₽:
+              <input id="budget-limit-amount" type="number" inputmode="decimal" step="100" min="0" placeholder="10000" />
+            </label>
+          </div>
+          <div class="toolbar">
+            <button type="submit" class="primary">Сохранить лимит</button>
+          </div>
+        </form>
+        <div id="budget-limits-list"></div>
+
+        <details class="budget-categories card" id="budget-categories-block">
+          <summary>Категории</summary>
+          <p class="muted-small">
+            Свои категории можно добавлять, переименовывать, менять эмодзи и цвет.
+            Категория с операциями не удаляется — она уходит в архив, история сохраняется.
+          </p>
+          <div id="budget-categories-list"></div>
+          <form id="budget-category-form" class="form budget-category-form">
+            <div class="form-grid">
+              <label>Тип:
+                <select id="budget-category-kind">
+                  <option value="expense">Расход</option>
+                  <option value="income">Доход</option>
+                </select>
+              </label>
+              <label>Эмодзи:
+                <input id="budget-category-icon" type="text" maxlength="4" placeholder="🍔" autocomplete="off" />
+              </label>
+            </div>
+            <div class="form-grid">
+              <label>Название:
+                <input id="budget-category-name" type="text" maxlength="60" placeholder="Название категории" autocomplete="off" />
+              </label>
+              <label>Цвет:
+                <input id="budget-category-color" type="color" value="#38bdf8" />
+              </label>
+            </div>
+            <div class="toolbar">
+              <button type="submit" id="budget-category-submit" class="primary">Добавить категорию</button>
+              <button type="button" id="budget-category-cancel" hidden>Отмена</button>
+            </div>
+          </form>
+        </details>
+      </div>
+
+      <!-- Отчёты -->
+      <div id="budget-reports-view" hidden>
+        <div class="toolbar">
+          <label>Период:
+            <select id="budget-reports-months">
+              <option value="6">6 месяцев</option>
+              <option value="12" selected>12 месяцев</option>
+            </select>
+          </label>
+        </div>
+        <div id="budget-reports-body"></div>
+      </div>
     </section>
 
     <!-- КАЛЕНДАРЬ -->
@@ -332,6 +487,37 @@
       <input type="file" id="backup-import" accept="application/json,.json" hidden />
     </section>
   </main>
+
+  <!-- ИМПОРТ ВЫПИСКИ БАНКА -->
+  <div id="statement-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-statement-close></div>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="Импорт выписки банка">
+      <div class="modal-head">
+        <h2>Импорт выписки банка</h2>
+        <button type="button" id="statement-close" class="link-btn" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted-small">
+          Загрузите PDF-выписку из интернет-банка: по вкладу/накопительному счёту
+          операции добавятся во «Вклады», а переводы другим людям/от них и оплаты через СБП —
+          ещё и в «Бюджет»; по карте или счёту — в «Бюджет».
+          Файл обрабатывается на устройстве; дубликаты не добавляются, ручные операции не меняются.
+        </p>
+        <div class="toolbar statement-controls">
+          <button type="button" id="statement-pick" class="primary">Выбрать PDF…</button>
+          <input type="file" id="statement-file" accept="application/pdf,.pdf" hidden />
+          <label>Формат:
+            <select id="statement-format">
+              <option value="">Определить автоматически</option>
+            </select>
+          </label>
+        </div>
+        <div id="statement-status" class="muted-small"></div>
+        <div id="statement-preview"></div>
+        <div id="statement-imports"></div>
+      </div>
+    </div>
+  </div>
 
   <div id="toast" class="toast"></div>
 

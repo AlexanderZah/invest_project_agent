@@ -1,5 +1,8 @@
 .env
 
+# Личные файлы (выписки банков для проверки импорта) — не коммитим
+tmp/
+
 # Capacitor / mobile
 mobile/node_modules/
 mobile/www/

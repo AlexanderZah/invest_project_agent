@@ -6,6 +6,26 @@ import * as db from "./db.js";
 import { todayStr } from "./dates.js";
 import { createStore } from "./store.js";
 import { computeSavingsSummary } from "./savings.js";
+import { listBudgetCategories } from "./budget-store.js";
+import { listStatementFormats } from "./statements/index.js";
+import {
+  applyStatementImport,
+  listStatementImports,
+  previewStatementImport,
+  undoStatementImport,
+} from "./statement-import.js";
+import {
+  computeBudgetProgress,
+  computeMonthSummary,
+  computeMonthlyTrend,
+  countCategoryUsage,
+  monthOf,
+  normalizeBudgetCategory,
+  normalizeMonth,
+  shiftMonth,
+  validateBudgetLimit,
+  validateBudgetTransaction,
+} from "./budget.js";
 import {
   computeContributionStats,
   computeDashboardMetrics,
@@ -92,6 +112,7 @@ async function analyticsSummary() {
   const calendar = computePaymentCalendar(store, null, 12);
 
   const savings = await listSavings();
+  const budget = await budgetMonth(monthOf(todayStr()));
 
   return {
     accounts: perAccount,
@@ -103,6 +124,8 @@ async function analyticsSummary() {
     metrics: computeDashboardMetrics(store, null),
     upcoming_payments: (calendar.items || []).slice(0, 5),
     savings: savings.summary,
+    // Бюджет месяца — только для карточки на дашборде, в стоимость инвестиций не входит.
+    budget: { month: budget.month, summary: budget.summary, has_data: budget.has_data },
   };
 }
 
@@ -358,6 +381,218 @@ async function setMoneyFundRate(body) {
   return { yield_rate: String(rate) };
 }
 
+// ---------- Бюджет: доходы и расходы (ручной учёт) ----------
+
+function decorateBudgetTransaction(tx, categoriesById) {
+  const cat = categoriesById.get(Number(tx.category_id));
+  return {
+    id: Number(tx.id),
+    type: tx.type === "income" ? "income" : "expense",
+    amount: (Number(tx.amount) || 0).toFixed(2),
+    date: tx.date,
+    category_id: Number(tx.category_id),
+    category_name: cat ? cat.name : "Без категории",
+    category_icon: cat ? cat.icon : "❔",
+    category_color: cat ? cat.color : "#64748b",
+    note: tx.note || "",
+    time: tx.time || null,
+    source: tx.source || "manual",
+    created_at: tx.created_at || null,
+  };
+}
+
+function sortBudgetTransactions(rows) {
+  return [...rows].sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+    const ac = String(a.created_at || "");
+    const bc = String(b.created_at || "");
+    if (ac !== bc) return ac < bc ? 1 : -1;
+    return Number(b.id) - Number(a.id);
+  });
+}
+
+/** Сводка месяца + операции + категории + лимиты и прогресс (GET /api/budget?month=). */
+async function budgetMonth(month) {
+  const key = normalizeMonth(month) || monthOf(todayStr());
+  const today = todayStr();
+  const categories = await listBudgetCategories();
+  const categoriesById = new Map(categories.map((c) => [Number(c.id), c]));
+  const transactions = await db.getAll("budget_transactions");
+  const limits = await db.getAll("budget_limits");
+
+  const monthTx = sortBudgetTransactions(
+    transactions.filter((t) => monthOf(t.date) === key)
+  ).map((t) => decorateBudgetTransaction(t, categoriesById));
+
+  const limitsSorted = limits
+    .map((l) => ({
+      category_id: Number(l.category_id),
+      monthly_amount: (Number(l.monthly_amount) || 0).toFixed(2),
+    }))
+    .sort((a, b) => {
+      const ca = categoriesById.get(a.category_id);
+      const cb = categoriesById.get(b.category_id);
+      return (
+        (Number(ca && ca.sort_order) || 0) - (Number(cb && cb.sort_order) || 0) ||
+        a.category_id - b.category_id
+      );
+    });
+
+  return {
+    month: key,
+    today,
+    categories,
+    category_usage: countCategoryUsage(transactions),
+    limits: limitsSorted,
+    transactions: monthTx,
+    summary: computeMonthSummary(transactions, key, { today }),
+    progress: computeBudgetProgress(transactions, limits, key),
+    has_data: transactions.length > 0,
+  };
+}
+
+async function createBudgetTransaction(body) {
+  const data = validateBudgetTransaction(body || {});
+  const categories = await listBudgetCategories();
+  const categoriesById = new Map(categories.map((c) => [Number(c.id), c]));
+  const cat = categoriesById.get(Number(data.category_id));
+  if (!cat) throw new Error("422: категория не найдена");
+  if (cat.kind !== data.type) throw new Error("422: категория не подходит к типу операции");
+  if (cat.archived) throw new Error("422: категория в архиве");
+
+  const row = { ...data, source: "manual", created_at: new Date().toISOString() };
+  row.id = await db.put("budget_transactions", row);
+  await db.setMeta("budget_updated", row.created_at);
+  return decorateBudgetTransaction(row, categoriesById);
+}
+
+async function updateBudgetTransaction(id, body) {
+  const existing = await db.getOne("budget_transactions", id);
+  if (!existing) throw new Error("404: budget transaction not found");
+  const b = body || {};
+  const merged = validateBudgetTransaction(
+    {
+      type: b.type ?? existing.type,
+      amount: b.amount ?? existing.amount,
+      date: b.date ?? existing.date,
+      category_id: b.category_id ?? existing.category_id,
+      note: b.note ?? existing.note,
+    },
+    { today: existing.date }
+  );
+
+  const categories = await listBudgetCategories();
+  const categoriesById = new Map(categories.map((c) => [Number(c.id), c]));
+  const cat = categoriesById.get(Number(merged.category_id));
+  if (!cat) throw new Error("422: категория не найдена");
+  if (cat.kind !== merged.type) throw new Error("422: категория не подходит к типу операции");
+  const changed =
+    Number(merged.category_id) !== Number(existing.category_id) || merged.type !== existing.type;
+  if (cat.archived && changed) throw new Error("422: категория в архиве");
+
+  const row = { ...existing, ...merged };
+  await db.put("budget_transactions", row);
+  await db.setMeta("budget_updated", new Date().toISOString());
+  return decorateBudgetTransaction(row, categoriesById);
+}
+
+async function deleteBudgetTransaction(id) {
+  const existing = await db.getOne("budget_transactions", id);
+  if (!existing) throw new Error("404: budget transaction not found");
+  await db.del("budget_transactions", id);
+  return { deleted: true, id: Number(id) };
+}
+
+async function createBudgetCategory(body) {
+  const cat = normalizeBudgetCategory(body || {});
+  cat.created_at = new Date().toISOString();
+  cat.id = await db.put("budget_categories", cat);
+  return (await listBudgetCategories()).find((c) => Number(c.id) === Number(cat.id));
+}
+
+async function updateBudgetCategory(id, body) {
+  const existing = await db.getOne("budget_categories", id);
+  if (!existing) throw new Error("404: budget category not found");
+  const next = normalizeBudgetCategory(body || {}, existing);
+
+  const kindChanged = (next.kind || "expense") !== (existing.kind || "expense");
+  if (kindChanged) {
+    const used = await db.getByIndex("budget_transactions", "category_id", Number(id));
+    if (used.length) {
+      throw new Error("422: нельзя менять тип категории, по которой уже есть операции");
+    }
+  }
+  next.id = existing.id;
+  await db.put("budget_categories", next);
+  return (await listBudgetCategories()).find((c) => Number(c.id) === Number(id));
+}
+
+/**
+ * Удаление категории: если по ней есть операции — не удаляем, а переносим
+ * в архив (история сохраняется), иначе удаляем вместе с её лимитом.
+ */
+async function deleteBudgetCategory(id) {
+  const existing = await db.getOne("budget_categories", id);
+  if (!existing) throw new Error("404: budget category not found");
+  const used = await db.getByIndex("budget_transactions", "category_id", Number(id));
+  if (used.length) {
+    existing.archived = true;
+    await db.put("budget_categories", existing);
+    return { archived: true, deleted: false, id: Number(id), transactions: used.length };
+  }
+  await db.del("budget_limits", Number(id));
+  await db.del("budget_categories", id);
+  return { archived: false, deleted: true, id: Number(id) };
+}
+
+async function setBudgetLimit(body) {
+  const data = validateBudgetLimit(body || {});
+  const categories = await listBudgetCategories();
+  const cat = categories.find((c) => Number(c.id) === Number(data.category_id));
+  if (!cat) throw new Error("422: категория не найдена");
+  if (cat.kind !== "expense") {
+    throw new Error("422: лимит можно задать только для категории расходов");
+  }
+  await db.put("budget_limits", {
+    category_id: Number(data.category_id),
+    monthly_amount: data.monthly_amount,
+    updated_at: new Date().toISOString(),
+  });
+  return {
+    category_id: Number(data.category_id),
+    monthly_amount: data.monthly_amount.toFixed(2),
+  };
+}
+
+async function deleteBudgetLimit(categoryId) {
+  const existing = await db.getOne("budget_limits", Number(categoryId));
+  if (!existing) throw new Error("404: budget limit not found");
+  await db.del("budget_limits", Number(categoryId));
+  return { deleted: true, category_id: Number(categoryId) };
+}
+
+/** Отчёты: динамика по месяцам, разбивка выбранного месяца и сравнение с прошлым. */
+async function budgetReports(months, month) {
+  const today = todayStr();
+  const key = normalizeMonth(month) || monthOf(today);
+  const count = Number(months) || 12;
+  const categories = await listBudgetCategories();
+  const transactions = await db.getAll("budget_transactions");
+  const prevMonth = shiftMonth(key, -1);
+
+  return {
+    month: key,
+    today,
+    categories,
+    trend: computeMonthlyTrend(transactions, count, key),
+    summary: computeMonthSummary(transactions, key, { today }),
+    previous: {
+      month: prevMonth,
+      summary: computeMonthSummary(transactions, prevMonth, { today }),
+    },
+  };
+}
+
 // ---------- Сырые списки (паритет с бэкендом) ----------
 
 async function listPositions() {
@@ -449,8 +684,14 @@ export async function importBackup(backup) {
     await db.clearStore(t);
     if (Array.isArray(data[t])) await db.putMany(t, data[t]);
   }
-  // Накопительные счета/вклады: в старых бэкапах их нет — тогда не трогаем текущие.
-  for (const t of ["savings_accounts", "savings_operations"]) {
+  // Накопительные счета/вклады и бюджет: в старых бэкапах их нет — тогда не трогаем текущие.
+  for (const t of [
+    "savings_accounts",
+    "savings_operations",
+    "budget_categories",
+    "budget_transactions",
+    "budget_limits",
+  ]) {
     if (Array.isArray(data[t])) {
       await db.clearStore(t);
       await db.putMany(t, data[t]);
@@ -564,6 +805,36 @@ export async function localApiRequest(path, options = {}) {
   const savOpDel = /^\/api\/savings\/operations\/(\d+)$/.exec(p);
   if (savOpDel && method === "DELETE") return deleteSavingsOperation(Number(savOpDel[1]));
 
+  // --- бюджет: доходы и расходы ---
+  if (p === "/api/budget" && method === "GET") return budgetMonth(u.searchParams.get("month"));
+  if (p === "/api/budget/reports" && method === "GET") {
+    return budgetReports(u.searchParams.get("months"), u.searchParams.get("month"));
+  }
+  if (p === "/api/budget/transactions" && method === "POST") {
+    return createBudgetTransaction(body || {});
+  }
+  const budgetTxMatch = /^\/api\/budget\/transactions\/(\d+)$/.exec(p);
+  if (budgetTxMatch && method === "PATCH") {
+    return updateBudgetTransaction(Number(budgetTxMatch[1]), body || {});
+  }
+  if (budgetTxMatch && method === "DELETE") return deleteBudgetTransaction(Number(budgetTxMatch[1]));
+
+  if (p === "/api/budget/categories" && method === "GET") return listBudgetCategories();
+  if (p === "/api/budget/categories" && method === "POST") return createBudgetCategory(body || {});
+  const budgetCatMatch = /^\/api\/budget\/categories\/(\d+)$/.exec(p);
+  if (budgetCatMatch && method === "PATCH") {
+    return updateBudgetCategory(Number(budgetCatMatch[1]), body || {});
+  }
+  if (budgetCatMatch && method === "DELETE") {
+    return deleteBudgetCategory(Number(budgetCatMatch[1]));
+  }
+
+  if (p === "/api/budget/limits" && method === "POST") return setBudgetLimit(body || {});
+  const budgetLimitMatch = /^\/api\/budget\/limits\/(\d+)$/.exec(p);
+  if (budgetLimitMatch && method === "DELETE") {
+    return deleteBudgetLimit(Number(budgetLimitMatch[1]));
+  }
+
   // --- синхронизация ---
   if (p === "/api/sync-all" && method === "POST") {
     const sync = await import("./sync.js");
@@ -572,6 +843,19 @@ export async function localApiRequest(path, options = {}) {
   if (p === "/api/sync-trades" && method === "POST") {
     const sync = await import("./sync.js");
     return sync.syncTradesOnly();
+  }
+
+  // --- импорт банковских выписок ---
+  if (p === "/api/statements/formats" && method === "GET") return listStatementFormats();
+  if (p === "/api/statements/preview" && method === "POST") {
+    return previewStatementImport(body && body.statement, (body && body.options) || {});
+  }
+  if (p === "/api/statements/import" && method === "POST") {
+    return applyStatementImport(body && body.statement, (body && body.options) || {});
+  }
+  if (p === "/api/statements/imports" && method === "GET") return listStatementImports();
+  if (p === "/api/statements/undo" && method === "POST") {
+    return undoStatementImport(body && body.batch_id);
   }
 
   // --- бэкап ---

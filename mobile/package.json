@@ -1,6 +1,6 @@
 {
   "name": "divcash-mobile",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "ДивКэш — локальное Android-приложение (Capacitor) поверх фронтенда в ../frontend",
   "scripts": {
@@ -10,7 +10,8 @@
     "verify:analytics": "node scripts/verify-analytics.mjs",
     "fixture": "node scripts/make-fixture.mjs",
     "test:sync": "node scripts/test-sync.mjs",
-    "test": "npm run verify:analytics && npm run test:sync"
+    "test:statements": "node scripts/test-statements.mjs",
+    "test": "npm run verify:analytics && npm run test:sync && npm run test:statements"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.1",
