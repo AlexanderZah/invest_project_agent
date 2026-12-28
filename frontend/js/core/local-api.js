@@ -3,9 +3,12 @@
 // app.js работает через этот транспорт в нативном приложении (см. api() в app.js).
 
 import * as db from "./db.js";
+import { todayStr } from "./dates.js";
 import { createStore } from "./store.js";
+import { computeSavingsSummary } from "./savings.js";
 import {
   computeContributionStats,
+  computeDashboardMetrics,
   computeForwardYield,
   computePaymentCalendar,
   computePortfolioHistory,
@@ -70,8 +73,6 @@ async function analyticsSummary() {
   const store = await loadStore();
   const accounts = [...store.accounts].sort((a, b) => a.id - b.id);
   const perAccount = [];
-  let totalValue = 0;
-  let totalIncome = 0;
 
   for (const acc of accounts) {
     const fy = computeForwardYield(store, acc.id);
@@ -82,21 +83,121 @@ async function analyticsSummary() {
       account_type: acc.account_type,
       forward_yield: fy,
       xirr,
+      metrics: computeDashboardMetrics(store, acc.id),
     });
-    totalValue += Number(fy.total_value);
-    totalIncome += Number(fy.income_total);
   }
 
+  const totalFy = computeForwardYield(store, null, 12);
   const totalXirr = computePortfolioXirr(store, null);
+  const calendar = computePaymentCalendar(store, null, 12);
+
+  const savings = await listSavings();
 
   return {
     accounts: perAccount,
-    total_value: totalValue.toFixed(2),
-    total_income: totalIncome.toFixed(2),
-    total_forward_yield_pct: totalValue > 0 ? String((totalIncome / totalValue) * 100) : "0",
+    total_value: totalFy.total_value,
+    total_income: totalFy.income_total,
+    total_forward_yield_pct: totalFy.forward_yield_pct,
     total_xirr_pct: totalXirr.xirr_pct,
     total_xirr_period_days: totalXirr.period_days,
+    metrics: computeDashboardMetrics(store, null),
+    upcoming_payments: (calendar.items || []).slice(0, 5),
+    savings: savings.summary,
   };
+}
+
+// ---------- Накопительные счета и вклады (ручной учёт) ----------
+
+function normalizeSavingsAccount(body, existing = null) {
+  const next = existing ? { ...existing } : {};
+  const str = (v) => (v === null || v === undefined ? "" : String(v).trim());
+
+  if (body.name !== undefined || !existing) {
+    next.name = str(body.name) || "Накопительный счёт";
+  }
+  if (body.bank !== undefined || !existing) next.bank = str(body.bank);
+  if (body.opened_at !== undefined || !existing) {
+    const opened = str(body.opened_at).slice(0, 10);
+    next.opened_at = /^\d{4}-\d{2}-\d{2}$/.test(opened) ? opened : todayStr();
+  }
+  if (body.end_date !== undefined || !existing) {
+    const end = str(body.end_date).slice(0, 10);
+    next.end_date = /^\d{4}-\d{2}-\d{2}$/.test(end) ? end : null;
+  }
+  if (body.initial_amount !== undefined || !existing) {
+    const amount = Number(body.initial_amount);
+    if (!Number.isFinite(amount) || amount < 0) throw new Error("422: invalid initial_amount");
+    next.initial_amount = amount;
+  }
+  if (body.rate !== undefined || !existing) {
+    const rate = Number(body.rate);
+    if (!Number.isFinite(rate) || rate < 0) throw new Error("422: invalid rate");
+    next.rate = rate;
+  }
+  if (body.accrual !== undefined || !existing) {
+    next.accrual = body.accrual === "monthly" ? "monthly" : "daily";
+  }
+  if (body.payout !== undefined || !existing) {
+    next.payout = ["daily", "monthly", "end"].includes(body.payout) ? body.payout : "monthly";
+  }
+  if (next.payout === "end" && !next.end_date) {
+    throw new Error("422: для выплаты в конце срока укажите дату окончания");
+  }
+  if (body.capitalize !== undefined || !existing) {
+    next.capitalize = body.capitalize !== false;
+  }
+  return next;
+}
+
+async function listSavings() {
+  const accounts = await db.getAll("savings_accounts");
+  const operations = await db.getAll("savings_operations");
+  return computeSavingsSummary(accounts, operations, todayStr());
+}
+
+async function createSavingsAccount(body) {
+  const acc = normalizeSavingsAccount(body || {});
+  acc.id = await db.put("savings_accounts", acc);
+  return computeSavingsSummary([acc], [], todayStr()).accounts[0];
+}
+
+async function updateSavingsAccount(id, body) {
+  const existing = await db.getOne("savings_accounts", id);
+  if (!existing) throw new Error("404: savings account not found");
+  const updated = normalizeSavingsAccount(body || {}, existing);
+  updated.id = existing.id;
+  await db.put("savings_accounts", updated);
+  return (await listSavings()).accounts.find((a) => Number(a.id) === Number(id));
+}
+
+async function deleteSavingsAccount(id) {
+  const existing = await db.getOne("savings_accounts", id);
+  if (!existing) throw new Error("404: savings account not found");
+  const ops = await db.getByIndex("savings_operations", "account_id", id);
+  for (const op of ops) await db.del("savings_operations", op.id);
+  await db.del("savings_accounts", id);
+  return { deleted: true, id, removed_operations: ops.length };
+}
+
+async function addSavingsOperation(accountId, body) {
+  const acc = await db.getOne("savings_accounts", accountId);
+  if (!acc) throw new Error("404: savings account not found");
+  const type = body && body.type === "withdrawal" ? "withdrawal" : "deposit";
+  const amount = Number(body && body.amount);
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error("422: invalid amount");
+  const dateRaw = body && body.date ? String(body.date).slice(0, 10) : todayStr();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw) ? dateRaw : todayStr();
+  const op = { account_id: accountId, date, type, amount };
+  op.id = await db.put("savings_operations", op);
+  await db.setMeta("savings_updated", new Date().toISOString());
+  return { id: op.id, account_id: accountId, date, type, amount: amount.toFixed(2) };
+}
+
+async function deleteSavingsOperation(opId) {
+  const op = await db.getOne("savings_operations", opId);
+  if (!op) throw new Error("404: savings operation not found");
+  await db.del("savings_operations", opId);
+  return { deleted: true, id: opId };
 }
 
 async function listAccounts() {
@@ -348,6 +449,13 @@ export async function importBackup(backup) {
     await db.clearStore(t);
     if (Array.isArray(data[t])) await db.putMany(t, data[t]);
   }
+  // Накопительные счета/вклады: в старых бэкапах их нет — тогда не трогаем текущие.
+  for (const t of ["savings_accounts", "savings_operations"]) {
+    if (Array.isArray(data[t])) {
+      await db.clearStore(t);
+      await db.putMany(t, data[t]);
+    }
+  }
   const meta = data.meta && typeof data.meta === "object" ? data.meta : {};
   for (const [k, v] of Object.entries(meta)) await db.setMeta(k, v);
 
@@ -417,6 +525,8 @@ export async function localApiRequest(path, options = {}) {
       annualRatePct: body?.annual_rate_pct ?? null,
       years: body?.years ?? 10,
       monthlyContribution: body?.monthly_contribution ?? null,
+      monthlyGoal: body?.monthly_goal ?? null,
+      compareRatePct: body?.compare_rate_pct ?? null,
     });
   }
 
@@ -441,10 +551,23 @@ export async function localApiRequest(path, options = {}) {
   if (p === "/api/payments/coupons" && method === "GET") return listCoupons();
   if (p === "/api/payments/dividends" && method === "GET") return listDividends();
 
+  // --- накопительные счета и вклады ---
+  if (p === "/api/savings" && method === "GET") return listSavings();
+  if (p === "/api/savings" && method === "POST") return createSavingsAccount(body || {});
+  const savMatch = /^\/api\/savings\/(\d+)$/.exec(p);
+  if (savMatch && method === "PATCH") return updateSavingsAccount(Number(savMatch[1]), body || {});
+  if (savMatch && method === "DELETE") return deleteSavingsAccount(Number(savMatch[1]));
+  const savOpAdd = /^\/api\/savings\/(\d+)\/operations$/.exec(p);
+  if (savOpAdd && method === "POST") {
+    return addSavingsOperation(Number(savOpAdd[1]), body || {});
+  }
+  const savOpDel = /^\/api\/savings\/operations\/(\d+)$/.exec(p);
+  if (savOpDel && method === "DELETE") return deleteSavingsOperation(Number(savOpDel[1]));
+
   // --- синхронизация ---
   if (p === "/api/sync-all" && method === "POST") {
     const sync = await import("./sync.js");
-    return sync.syncAll();
+    return sync.syncAll({ light: !!body?.light });
   }
   if (p === "/api/sync-trades" && method === "POST") {
     const sync = await import("./sync.js");

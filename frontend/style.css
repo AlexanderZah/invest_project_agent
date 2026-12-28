@@ -629,6 +629,12 @@ input, select {
 
 .weight-cell { display: flex; flex-direction: column; gap: 3px; min-width: 62px; }
 
+.value-cell { display: flex; flex-direction: column; gap: 2px; }
+.change-sub { font-size: 12px; white-space: nowrap; }
+@media (max-width: 640px) {
+  .value-cell { align-items: flex-end; }
+}
+
 .weight-bar {
   display: block;
   height: 4px;
@@ -798,4 +804,186 @@ button.other-item:hover { background: transparent; color: var(--text); }
   .weights-threshold select { min-height: 36px; padding: 4px 8px; font-size: 16px; }
   .weights-body { flex-direction: column; align-items: stretch; gap: 10px; }
   .donut-wrap { width: 172px; max-width: 100%; margin: 0 auto; }
+}
+
+/* ---------- Дашборд: главные показатели, переключатель, ближайшие выплаты ---------- */
+
+#summary.cards { grid-template-columns: 1fr; margin-bottom: 12px; }
+
+.summary-hero { display: flex; flex-direction: column; gap: 10px; }
+.summary-hero-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.summary-hero .value { font-size: 28px; margin-bottom: 0; }
+
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-2);
+}
+.segmented button {
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  padding: 7px 12px;
+  min-height: 0;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.segmented button:hover { background: rgba(56, 189, 248, 0.12); color: var(--text); }
+.segmented button.active { background: var(--accent); color: #0b1220; font-weight: 600; }
+
+.change-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 17px;
+  font-weight: 600;
+}
+.change-line .muted-small { font-weight: 400; }
+
+.metric-card .value { font-size: 20px; }
+.metric-card .value.positive { color: var(--green); }
+.metric-card .value.negative { color: var(--red); }
+.metric-pct { font-size: 13px; font-weight: 500; }
+
+details.card-more {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+details.card-more summary {
+  margin-bottom: 4px;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.upcoming-card { margin-bottom: 16px; }
+.upcoming-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.upcoming-head h3 { margin: 0; }
+.upcoming-row { align-items: center; gap: 10px; }
+.upcoming-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.upcoming-left > span:first-child { overflow-wrap: anywhere; }
+.card .row .upcoming-left > .muted-small { color: var(--muted); }
+.upcoming-right { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; white-space: nowrap; }
+.card .row.upcoming-row .upcoming-right.forecast { color: var(--yellow); }
+.link-btn {
+  background: transparent;
+  border: none;
+  padding: 2px 0;
+  min-height: 0;
+  color: var(--accent);
+  font-size: 12px;
+}
+.link-btn:hover { background: transparent; color: var(--text); }
+
+.calc-note { margin: 0; line-height: 1.4; }
+.goal-card .value { display: flex; align-items: baseline; gap: 6px; }
+.progress-bar {
+  height: 8px;
+  margin: 8px 0;
+  border-radius: 999px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.progress-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--green);
+}
+
+@media (max-width: 640px) {
+  .summary-hero-head { flex-direction: column; align-items: stretch; }
+  .segmented { width: 100%; }
+  .segmented button { flex: 1 1 0; min-height: 36px; }
+  .summary-hero .value { font-size: 24px; }
+  .upcoming-head { align-items: flex-start; }
+}
+
+/* Сводка вкладки «Инструменты» — как на дашборде */
+.inst-type-chips { margin-top: -4px; }
+
+/* ---------- Накопительные счета и вклады ---------- */
+
+.card-head-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.card-head-row h3 { margin: 0; }
+
+#savings-summary.cards { grid-template-columns: 1fr; margin-bottom: 16px; }
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.checkbox-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  line-height: 1.3;
+}
+.checkbox-label input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  padding: 0;
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
+
+.savings-card { margin-bottom: 12px; }
+.savings-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.savings-card-head h3 { margin: 0; }
+.savings-card-head .toolbar { margin-bottom: 0; }
+.savings-meta { margin: 0 0 8px; line-height: 1.45; }
+
+.savings-op-row { align-items: flex-end; margin-top: 10px; margin-bottom: 6px; }
+.savings-op-row label { flex: 1 1 140px; }
+.savings-op-row input { width: 100%; }
+
+.savings-ops {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.savings-ops summary { color: var(--accent); cursor: pointer; }
+.savings-ops-list { margin-top: 6px; }
+.savings-ops .link-btn { margin-left: 6px; color: var(--red); }
+
+@media (max-width: 640px) {
+  .form-grid { grid-template-columns: 1fr; }
+  .savings-card-head .toolbar { width: 100%; }
+  .savings-op-row label { flex: 1 1 100%; }
 }

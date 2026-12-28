@@ -18,7 +18,12 @@ globalThis.localStorage = {
 const { localApiRequest } = await import("../../frontend/js/core/local-api.js");
 const { setToken } = await import("../../frontend/js/core/tokenStore.js");
 const { createStore } = await import("../../frontend/js/core/store.js");
-const { listInstrumentsGrouped } = await import("../../frontend/js/core/analytics.js");
+const { listInstrumentsGrouped, computeDashboardMetrics, projectCapital } = await import(
+  "../../frontend/js/core/analytics.js"
+);
+const { computeSavingsAccount, computeSavingsSummary } = await import(
+  "../../frontend/js/core/savings.js"
+);
 
 // ---------- Моки API Т-Инвестиций ----------
 
@@ -161,6 +166,20 @@ globalThis.fetch = async (url, options = {}) => {
       ],
     });
   }
+  if (u.endsWith("MarketDataService/GetCandles")) {
+    const { instrumentId, figi } = JSON.parse(options.body || "{}");
+    // Для облигаций T-Invest отдаёт свечи в пунктах (% номинала): 99 → 990 ₽.
+    const prevCloses = { "FIGI-SBER": 290, "FIGI-OFZ": 99 };
+    return mockResponse({
+      candles: [
+        {
+          time: new Date(Date.now() - 2 * DAY).toISOString(),
+          close: money(prevCloses[instrumentId || figi] || 0),
+          isComplete: true,
+        },
+      ],
+    });
+  }
   throw new Error("Неожиданный запрос к API: " + u);
 };
 
@@ -187,6 +206,13 @@ const fy = summary.accounts[0].forward_yield;
 assert.equal(fy.total_value, "8012.50");
 assert.equal(fy.total_deposits, "100000.00");
 
+// «За сегодня» в реальном времени: из дневных свечей (закрытие прошлого дня),
+// даже когда истории снапшотов ещё нет.
+assert.equal(summary.metrics.change_today_source, "prev_close");
+assert.equal(summary.metrics.change_today, "150.00", "SBER (300-290)*10 + OFZ (1000-990)*5");
+assert.equal(summary.metrics.change_today_pct, "1.91");
+assert.equal(summary.accounts[0].metrics.change_today, "150.00");
+
 // Календарь: купон 35.5*5 = 177.5 + дивиденд 20*10 = 200
 const cal = await localApiRequest("/api/analytics/calendar?months=12");
 assert.equal(cal.items.length, 2);
@@ -199,6 +225,13 @@ assert.equal(dividend.status, "declared");
 // Инструменты
 const inst = await localApiRequest("/api/analytics/instruments");
 assert.equal(inst.count, 2);
+// Изменение «за сегодня» по каждому инструменту — из дневных свечей.
+const instSber = inst.instruments.find((i) => i.ticker === "SBER");
+const instBond = inst.instruments.find((i) => i.ticker === "SU26238");
+assert.equal(instSber.change_today, "100.00", "SBER (300-290)*10");
+assert.equal(instSber.change_today_pct, "3.45");
+assert.equal(instBond.change_today, "50.00", "ОФЗ (1000-990)*5");
+assert.equal(instBond.change_today_pct, "1.01");
 const bond = inst.instruments.find((i) => i.ticker === "SU26238");
 assert.equal(bond.current_value, "5012.50");
 assert.equal(bond.forward_income_total, "177.50");
@@ -356,6 +389,149 @@ assert.equal(Number(dupGrouped.instruments[0].quantity), 15);
 assert.equal(dupGrouped.instruments[0].accounts.length, 2);
 assert.equal(dupGrouped.total_value, "3000.00");
 
+// ---------- Дашборд: понятные метрики и переключатель «сегодня / всё время» ----------
+
+const sampleToday = "2026-12-27";
+const sampleStore = createStore({ ...sample.data, today: sampleToday });
+const dash = computeDashboardMetrics(sampleStore, null, sampleToday);
+assert.equal(dash.total_value, "155070.00");
+assert.equal(dash.change_today, "2465.00", "изменение с прошлого снапшота (24.12)");
+assert.equal(dash.change_today_pct, "1.62");
+assert.equal(dash.change_today_from, "2026-12-24");
+assert.equal(dash.change_today_source, "snapshot");
+assert.equal(dash.change_all_time, "19180.50", "нереализ. P&L + полученные выплаты");
+assert.equal(dash.change_all_time_pct, "13.24");
+assert.equal(dash.received_income_total, "9008.00");
+assert.equal(dash.received_income_year, "9008.00");
+assert.equal(dash.received_dividends_total, "4475.00");
+assert.equal(dash.received_coupons_total, "4533.00");
+assert.equal(dash.forward_income_total, "12332.90");
+assert.equal(dash.forward_income_declared, "8728.00");
+assert.equal(dash.forward_income_forecast, "3604.90");
+
+const dashAcc1 = computeDashboardMetrics(sampleStore, 1, sampleToday);
+assert.equal(dashAcc1.total_value, "84705.00");
+assert.equal(dashAcc1.change_today, "25.00");
+assert.equal(dashAcc1.received_income_total, "5330.00");
+
+// Без прошлых снапшотов «за сегодня» — null, а не выдуманный ноль.
+const noSnapStore = createStore({
+  today: sampleToday,
+  accounts: [{ id: 1, name: "A", account_type: "regular", is_active: true }],
+  instruments: [{ id: 1, ticker: "SBER", name: "Сбербанк", type: "stock" }],
+  positions: [
+    { id: 1, account_id: 1, instrument_id: 1, quantity: 10, avg_price: 100, current_price: 110, current_value: 1100 },
+  ],
+});
+const noSnap = computeDashboardMetrics(noSnapStore, null, sampleToday);
+assert.equal(noSnap.change_today, null);
+assert.equal(noSnap.change_today_from, null);
+assert.equal(noSnap.change_all_time, "100.00");
+assert.equal(noSnap.change_all_time_pct, "10.00");
+
+const sampleSummary = await localApiRequest("/api/analytics/summary");
+assert.ok(sampleSummary.metrics, "сводка содержит ключевые метрики");
+assert.ok(sampleSummary.accounts.every((a) => a.metrics), "у каждого портфеля есть метрики");
+assert.ok(Array.isArray(sampleSummary.upcoming_payments));
+assert.ok(sampleSummary.upcoming_payments.length <= 5, "ближайшие выплаты ограничены пятью");
+
+// ---------- Калькулятор: сложный процент по реальному графику выплат ----------
+
+const calcAuto = projectCapital(sampleStore, { accountId: null, years: 3, today: sampleToday });
+assert.equal(calcAuto.compounding, "schedule");
+assert.equal(calcAuto.payments_per_year, 8);
+assert.equal(calcAuto.payment_dates_per_year, 5);
+assert.equal(calcAuto.payment_frequency_label, "5 дат");
+assert.ok(
+  Number(calcAuto.effective_yield_pct) > Number(calcAuto.annual_rate_pct),
+  "реинвестирование повышает эффективную ставку"
+);
+assert.ok(Number(calcAuto.future_value) > Number(calcAuto.start_value));
+assert.equal(calcAuto.schedule.length, 3);
+assert.equal(calcAuto.goal, null);
+
+const calcManual = projectCapital(sampleStore, {
+  accountId: null,
+  years: 2,
+  annualRatePct: 12,
+  monthlyContribution: 1000,
+  today: sampleToday,
+});
+assert.equal(calcManual.rate_source, "manual");
+assert.equal(calcManual.monthly_contribution, "1000.00");
+assert.equal(calcManual.schedule[0].contribution, "12000.00");
+assert.equal(calcManual.compounding, "schedule");
+assert.ok(Number(calcManual.effective_yield_pct) > 12);
+
+// Цель по пассивному доходу («снежный ком»)
+const goalReached = projectCapital(sampleStore, {
+  accountId: null,
+  years: 5,
+  annualRatePct: 12,
+  monthlyContribution: 0,
+  monthlyGoal: 1000,
+  today: sampleToday,
+});
+assert.equal(goalReached.goal.monthly_goal, "1000.00");
+assert.equal(goalReached.goal.required_capital, "100000.00");
+assert.equal(goalReached.goal.years, 0);
+assert.equal(goalReached.goal.reachable, true);
+
+const goalAhead = projectCapital(sampleStore, {
+  accountId: null,
+  years: 5,
+  annualRatePct: 12,
+  monthlyContribution: 0,
+  monthlyGoal: 5000,
+  today: sampleToday,
+});
+assert.equal(goalAhead.goal.required_capital, "500000.00");
+assert.equal(goalAhead.goal.years, null);
+assert.equal(goalAhead.goal.reachable, false);
+
+// Нет графика выплат — запасной ежемесячный сложный процент
+const emptyCalc = projectCapital(noSnapStore, {
+  accountId: null,
+  years: 1,
+  annualRatePct: 12,
+  monthlyContribution: 1000,
+  today: sampleToday,
+});
+assert.equal(emptyCalc.compounding, "monthly");
+assert.ok(Math.abs(Number(emptyCalc.effective_yield_pct) - 12) < 0.01);
+assert.ok(Number(emptyCalc.schedule[0].interest) > 0, "проценты начисляются на взносы");
+assert.equal(emptyCalc.schedule[0].contribution, "12000.00");
+
+const calcCompare = projectCapital(sampleStore, {
+  accountId: null,
+  years: 5,
+  annualRatePct: 12,
+  monthlyContribution: 10000,
+  compareRatePct: 10,
+  today: sampleToday,
+});
+assert.ok(calcCompare.deposit_comparison, "сравнение с вкладом считается");
+assert.equal(calcCompare.deposit_comparison.rate_pct, "10.0000");
+assert.ok(Number(calcCompare.deposit_comparison.future_value) > 0);
+assert.ok(
+  Math.abs(
+    Number(calcCompare.deposit_comparison.difference) -
+      (Number(calcCompare.future_value) - Number(calcCompare.deposit_comparison.future_value))
+  ) < 0.03
+);
+assert.equal(calcAuto.deposit_comparison, null, "без ставки вклада сравнения нет");
+
+const calcApi = await localApiRequest("/api/analytics/project-capital", {
+  method: "POST",
+  body: JSON.stringify({ years: 2, monthly_goal: 1000, compare_rate_pct: 8 }),
+});
+assert.ok(calcApi.goal, "цель по доходу возвращается через API");
+assert.equal(calcApi.goal.monthly_goal, "1000.00");
+assert.ok(calcApi.deposit_comparison, "сравнение с вкладом возвращается через API");
+assert.equal(calcApi.deposit_comparison.rate_pct, "8.0000");
+assert.ok(calcApi.schedule.length === 2);
+assert.ok(calcApi.compounding === "schedule" || calcApi.compounding === "monthly");
+
 // Удаление портфеля из бэкапа чистит осиротевшие инструменты (LQDT был только в нём)
 const delSample = await localApiRequest("/api/accounts/1", { method: "DELETE" });
 assert.equal(delSample.account_id, "ACC-REGULAR");
@@ -370,6 +546,164 @@ await localApiRequest("/api/accounts/hidden/restore", {
   body: JSON.stringify({ account_id: "ACC-REGULAR" }),
 });
 assert.equal((await localApiRequest("/api/accounts/hidden")).length, 0);
+
+// ---------- Накопительные счета и вклады (ручной учёт) ----------
+
+const savBase = {
+  id: 1,
+  name: "Накопительный",
+  bank: "Дом.РФ",
+  rate: 12,
+  initial_amount: 100000,
+  opened_at: "2026-01-01",
+  accrual: "daily",
+  payout: "monthly",
+  capitalize: true,
+};
+const savMid = computeSavingsAccount(savBase, [], "2026-01-15");
+assert.equal(savMid.balance, "100000.00");
+assert.equal(savMid.accrued_interest, "460.27", "14 дней по 12% годовых");
+assert.equal(savMid.paid_interest, "0.00");
+assert.equal(savMid.total_with_interest, "100460.27");
+
+const savEnd = computeSavingsAccount(savBase, [], "2026-01-31");
+assert.equal(savEnd.balance, "100986.30");
+assert.equal(savEnd.accrued_interest, "0.00", "выплата в конце месяца");
+assert.equal(savEnd.paid_interest, "986.30");
+
+const savOps = computeSavingsAccount(
+  savBase,
+  [
+    { id: 1, account_id: 1, date: "2026-01-10", type: "deposit", amount: 50000 },
+    { id: 2, account_id: 1, date: "2026-01-20", type: "withdrawal", amount: 20000 },
+  ],
+  "2026-01-31"
+);
+assert.equal(savOps.balance, "131259.18");
+assert.equal(savOps.paid_interest, "1259.18");
+assert.equal(savOps.total_deposits, "150000.00");
+assert.equal(savOps.total_withdrawals, "20000.00");
+
+const savDailyPayout = computeSavingsAccount({ ...savBase, payout: "daily" }, [], "2026-01-31");
+assert.equal(savDailyPayout.balance, "100991.02", "ежедневная капитализация");
+assert.equal(savDailyPayout.paid_interest, "991.02");
+
+const savMonthlyAccrual = computeSavingsAccount({ ...savBase, accrual: "monthly" }, [], "2026-01-31");
+assert.equal(savMonthlyAccrual.balance, "101000.00");
+assert.equal(savMonthlyAccrual.paid_interest, "1000.00");
+
+const savNoCap = computeSavingsAccount({ ...savBase, capitalize: false }, [], "2026-01-31");
+assert.equal(savNoCap.balance, "100000.00");
+assert.equal(savNoCap.paid_interest, "986.30");
+assert.equal(savNoCap.total_with_interest, "100000.00");
+
+const savTerm = computeSavingsAccount(
+  { ...savBase, payout: "end", end_date: "2026-03-31" },
+  [],
+  "2026-04-10"
+);
+assert.equal(savTerm.balance, "102926.03");
+assert.equal(savTerm.accrued_interest, "0.00");
+
+const savSummary = computeSavingsSummary([savBase], [], "2026-01-31");
+assert.equal(savSummary.summary.count, 1);
+assert.equal(savSummary.summary.total_with_interest, "100986.30");
+
+// CRUD через локальное API
+const summaryBeforeSav = await localApiRequest("/api/analytics/summary");
+const savAcc = await localApiRequest("/api/savings", {
+  method: "POST",
+  body: JSON.stringify({
+    name: "Тестовый вклад",
+    bank: "Дом.РФ",
+    initial_amount: 50000,
+    opened_at: "2026-01-01",
+    rate: 10,
+    accrual: "daily",
+    payout: "monthly",
+    capitalize: true,
+  }),
+});
+assert.ok(savAcc.id, "счёт создан");
+const savOp1 = await localApiRequest(`/api/savings/${savAcc.id}/operations`, {
+  method: "POST",
+  body: JSON.stringify({ type: "deposit", amount: 10000, date: "2026-01-05" }),
+});
+assert.equal(savOp1.type, "deposit");
+const savOp2 = await localApiRequest(`/api/savings/${savAcc.id}/operations`, {
+  method: "POST",
+  body: JSON.stringify({ type: "withdrawal", amount: 5000, date: "2026-01-06" }),
+});
+const savList = await localApiRequest("/api/savings");
+assert.equal(savList.accounts.length, 1);
+assert.equal(savList.accounts[0].operations.length, 2);
+assert.equal(savList.summary.count, 1);
+assert.ok(Number(savList.accounts[0].total_with_interest) > 54000);
+
+const savPatched = await localApiRequest(`/api/savings/${savAcc.id}`, {
+  method: "PATCH",
+  body: JSON.stringify({ rate: 12 }),
+});
+assert.equal(savPatched.rate, "12.00");
+
+await localApiRequest(`/api/savings/operations/${savOp2.id}`, { method: "DELETE" });
+const savList2 = await localApiRequest("/api/savings");
+assert.equal(savList2.accounts[0].operations.length, 1);
+
+const summaryWithSavings = await localApiRequest("/api/analytics/summary");
+assert.equal(summaryWithSavings.savings.count, 1);
+assert.ok(Number(summaryWithSavings.savings.total_with_interest) > 50000);
+
+// Вклад учитывается в общей массе: дашборд, инструменты, календарь, калькулятор.
+const savNow = await localApiRequest("/api/savings");
+const savValue = Number(savNow.accounts[0].total_with_interest);
+assert.ok(
+  Math.abs(
+    Number(summaryWithSavings.total_value) -
+      (Number(summaryBeforeSav.total_value) + savValue)
+  ) < 0.05,
+  "вклад входит в общую стоимость портфеля на дашборде"
+);
+assert.ok(Number(summaryWithSavings.metrics.received_savings_interest) > 0);
+
+const instWithSav = await localApiRequest("/api/analytics/instruments?group=1");
+const savRow = instWithSav.instruments.find((i) => i.type === "savings");
+assert.ok(savRow, "вклад отображается как инструмент");
+assert.equal(savRow.ticker, "Тестовый вклад");
+assert.equal(savRow.savings_bank, "Дом.РФ");
+assert.equal(savRow.savings_rate, "12.00");
+assert.ok(Number(savRow.forward_income_total) > 0, "прогноз процентов по вкладу");
+assert.ok(
+  Math.abs(Number(instWithSav.total_value) - Number(summaryWithSavings.total_value)) < 0.05,
+  "стоимость инструментов включает вклад"
+);
+
+const calWithSav = await localApiRequest("/api/analytics/calendar?months=12");
+const savEvents = calWithSav.items.filter((i) => i.kind === "savings");
+assert.ok(savEvents.length >= 1, "проценты по вкладу попадают в календарь");
+assert.equal(savEvents[0].status, "forecast");
+assert.equal(savEvents[0].ticker, "Тестовый вклад");
+
+const calcWithSav = await localApiRequest("/api/analytics/project-capital", {
+  method: "POST",
+  body: JSON.stringify({ years: 1 }),
+});
+assert.ok(
+  Math.abs(Number(calcWithSav.start_value) - Number(summaryWithSavings.total_value)) < 0.05,
+  "калькулятор стартует с общей суммой, включая вклад"
+);
+
+// Бэкап: вклады сохраняются и восстанавливаются
+const savBackup = await localApiRequest("/api/export");
+assert.equal(savBackup.data.savings_accounts.length, 1);
+await localApiRequest(`/api/savings/${savAcc.id}`, { method: "DELETE" });
+assert.equal((await localApiRequest("/api/savings")).accounts.length, 0);
+await localApiRequest("/api/import", { method: "POST", body: JSON.stringify(savBackup) });
+const savRestored = await localApiRequest("/api/savings");
+assert.equal(savRestored.accounts.length, 1);
+assert.equal(savRestored.accounts[0].operations.length, 1);
+await localApiRequest(`/api/savings/${savAcc.id}`, { method: "DELETE" });
+assert.equal((await localApiRequest("/api/savings")).accounts.length, 0);
 
 // Без токена — понятная ошибка
 await setToken("");

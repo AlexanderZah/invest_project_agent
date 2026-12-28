@@ -5,7 +5,7 @@
 // IndexedDB стирается — поэтому в приложении есть экспорт/импорт бэкапа.
 
 const DB_NAME = "divcash";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const STORES = [
   "meta",
@@ -17,6 +17,8 @@ export const STORES = [
   "bond_coupons",
   "dividends",
   "forecast_assumptions",
+  "savings_accounts",
+  "savings_operations",
 ];
 
 let dbPromise = null;
@@ -27,10 +29,13 @@ export function openDb() {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
+      const tx = req.transaction;
 
+      // Внутри versionchange-транзакции нельзя открывать новые транзакции —
+      // берём существующий store из текущей транзакции обновления.
       const ensureStore = (name, options) =>
         db.objectStoreNames.contains(name)
-          ? db.transaction(name, "readwrite").objectStore(name)
+          ? tx.objectStore(name)
           : db.createObjectStore(name, options);
 
       ensureStore("meta", { keyPath: "key" });
@@ -83,6 +88,13 @@ export function openDb() {
       }
 
       ensureStore("forecast_assumptions", { keyPath: "id", autoIncrement: true });
+
+      // Накопительные счета и вклады (ручной учёт, без синхронизации с банком).
+      ensureStore("savings_accounts", { keyPath: "id", autoIncrement: true });
+      const savingsOps = ensureStore("savings_operations", { keyPath: "id", autoIncrement: true });
+      if (!savingsOps.indexNames.contains("account_id")) {
+        savingsOps.createIndex("account_id", "account_id", { unique: false });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

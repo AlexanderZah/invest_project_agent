@@ -163,6 +163,40 @@ async function enrichInstrument(client, inst) {
   return updated;
 }
 
+// Версия формата prev_close: 2 — цены облигаций пересчитаны из пунктов
+// (% номинала) в рубли, как в GetPortfolio.
+const PREV_CLOSE_VERSION = 2;
+
+/**
+ * Закрытие прошлого торгового дня по дневным свечам — для изменения
+ * «за сегодня» в реальном времени (обновляется при каждой синхронизации).
+ */
+async function fetchPrevClose(client, inst, today) {
+  const to = new Date();
+  const from = new Date(Date.now() - 14 * 86400000);
+  const candles = await client.getCandles(inst.figi, from, to);
+  const past = (candles || [])
+    .filter((c) => {
+      const d = c && c.time ? dateOfDatetime(c.time) : null;
+      return d && d < today;
+    })
+    .sort((a, b) => new Date(a.time) - new Date(b.time));
+  if (!past.length) return null;
+  const last = past[past.length - 1];
+  let price = toNumber(last.close, 0);
+
+  // В T-Invest API свечи облигаций приходят в пунктах (% от номинала),
+  // а currentPrice в портфеле — в рублях. Пересчитываем, иначе «за сегодня»
+  // по облигациям получается в разы больше реального.
+  if (inst.type === "bond") {
+    const nominal = Number(inst.face_value);
+    if (!(nominal > 0)) return null;
+    price = (price / 100) * nominal;
+  }
+  if (!(price > 0)) return null;
+  return { price, date: dateOfDatetime(last.time) };
+}
+
 async function upsertPosition(accountPk, instrumentPk, pos) {
   const qty = toNumber(pos.quantity);
   const avg = toNumber(pos.averagePositionPrice);
@@ -197,6 +231,8 @@ async function upsertPosition(accountPk, instrumentPk, pos) {
 export async function syncPortfolios() {
   const client = await makeClient();
   const stats = { accounts: 0, instruments: 0, positions: 0 };
+  const today = todayStr();
+  const prevCloseCache = new Map();
 
   const apiAccounts = await client.getAccounts();
 
@@ -220,7 +256,37 @@ export async function syncPortfolios() {
 
     for (const pos of positions) {
       if (!pos.figi) continue;
-      const inst = await enrichInstrument(client, await upsertInstrument(pos));
+      let inst = await enrichInstrument(client, await upsertInstrument(pos));
+
+      // Закрытие прошлого торгового дня для «изменения за сегодня».
+      // Обновляем один раз в день на инструмент; при ошибке не валим синк.
+      if (
+        inst.prev_close === null ||
+        inst.prev_close === undefined ||
+        inst.prev_close_fetched !== today ||
+        Number(inst.prev_close_version) !== PREV_CLOSE_VERSION
+      ) {
+        if (!prevCloseCache.has(inst.figi)) {
+          let prev = null;
+          try {
+            prev = await fetchPrevClose(client, inst, today);
+          } catch (e) {
+            console.warn("Закрытие прошлого дня", inst.ticker, e);
+          }
+          prevCloseCache.set(inst.figi, prev);
+          await sleep(30);
+        }
+        const prev = prevCloseCache.get(inst.figi);
+        inst = {
+          ...inst,
+          prev_close: prev ? prev.price : null,
+          prev_close_date: prev ? prev.date : null,
+          prev_close_fetched: today,
+          prev_close_version: PREV_CLOSE_VERSION,
+        };
+        await db.put("instruments", inst);
+      }
+
       stats.instruments += 1;
       await upsertPosition(acc.id, inst.id, pos);
       seenInstrumentIds.add(inst.id);
@@ -508,7 +574,7 @@ export async function takeSnapshots(snapshotDate = todayStr()) {
 //  ОБЩИЙ ЗАПУСК
 // ============================================================
 
-export async function syncAll() {
+export async function syncAll({ light = false } = {}) {
   const token = await getToken();
   if (!token) {
     throw new Error("Токен Т-Инвестиций не задан — добавьте его в настройках");
@@ -517,11 +583,24 @@ export async function syncAll() {
   await seedDefaults();
 
   const result = {};
-  const stages = [
-    ["portfolios", syncPortfolios],
-    ["payments", syncPayments],
-    ["trades", syncTrades],
-  ];
+  const stages = [["portfolios", syncPortfolios]];
+
+  // Лёгкая автосинхронизация обновляет котировки/стоимость каждый раз,
+  // а операции и выплаты — реже (они меняются не так часто и дороги по API).
+  if (!light) {
+    stages.push(["payments", syncPayments], ["trades", syncTrades]);
+  } else {
+    const now = Date.now();
+    const hoursSince = (iso, hours) => {
+      if (!iso) return true;
+      const t = new Date(iso).getTime();
+      return !Number.isFinite(t) || now - t >= hours * 3600000;
+    };
+    const lastPayments = await db.getMeta("last_sync_payments");
+    const lastTrades = await db.getMeta("last_sync_trades");
+    if (hoursSince(lastPayments, 12)) stages.push(["payments", syncPayments]);
+    if (hoursSince(lastTrades, 1)) stages.push(["trades", syncTrades]);
+  }
 
   for (const [name, fn] of stages) {
     try {

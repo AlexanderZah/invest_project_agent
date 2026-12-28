@@ -24,6 +24,7 @@
   <nav class="tabs">
     <button data-tab="dashboard" class="active">Дашборд</button>
     <button data-tab="instruments">Инструменты</button>
+    <button data-tab="savings">Вклады</button>
     <button data-tab="calendar">Календарь</button>
     <button data-tab="calculator">Калькулятор</button>
     <button data-tab="settings">Настройки</button>
@@ -52,6 +53,8 @@
     <!-- ДАШБОРД -->
     <section id="tab-dashboard" class="tab active">
       <div id="summary" class="cards"></div>
+      <div id="key-metrics" class="cards"></div>
+      <div id="upcoming-payments" class="card upcoming-card" hidden></div>
       <div id="accounts" class="cards"></div>
 
       <div class="chart-block">
@@ -86,6 +89,7 @@
     <section id="tab-instruments" class="tab">
       <div id="inst-list-view">
         <div class="inst-accounts-row" id="inst-accounts" role="group" aria-label="Портфели"></div>
+        <div class="inst-accounts-row inst-type-chips" id="inst-type-filter" role="group" aria-label="Тип инструментов"></div>
         <div class="toolbar">
           <label class="inst-search">Поиск:
             <input id="inst-search" type="search" placeholder="Тикер или название" autocomplete="off" />
@@ -99,13 +103,12 @@
               <option value="quantity">Кол-во</option>
               <option value="current_price">Цена</option>
               <option value="weight_pct">Вес</option>
-              <option value="unrealized_pnl_pct">P&amp;L %</option>
+              <option value="total_pnl_pct">Прибыль за всё время</option>
               <option value="forward_income_total">Годовой доход</option>
             </select>
           </label>
           <button type="button" id="inst-sort-dir" class="sort-dir-btn" title="Направление сортировки">↓</button>
         </div>
-        <div id="inst-summary" class="cards"></div>
         <div id="inst-weights" class="weights" hidden>
           <div class="weights-head">
             <div class="weights-title">Состав портфеля</div>
@@ -128,7 +131,7 @@
                 <th class="sortable" data-sort="current_price">Цена<span class="sort-arrow"></span></th>
                 <th class="sortable" data-sort="current_value">Стоимость<span class="sort-arrow"></span></th>
                 <th class="sortable" data-sort="weight_pct">Вес<span class="sort-arrow"></span></th>
-                <th class="sortable" data-sort="unrealized_pnl_pct">P&amp;L<span class="sort-arrow"></span></th>
+                <th class="sortable" data-sort="total_pnl_pct">Прибыль<span class="sort-arrow"></span></th>
                 <th class="sortable" data-sort="forward_income_total">Доход<span class="sort-arrow"></span></th>
               </tr>
             </thead>
@@ -142,6 +145,67 @@
         <button type="button" id="inst-back" class="back-btn">← К списку</button>
         <div id="inst-detail"></div>
       </div>
+    </section>
+
+    <!-- НАКОПИТЕЛЬНЫЕ СЧЕТА И ВКЛАДЫ -->
+    <section id="tab-savings" class="tab">
+      <div id="savings-summary" class="cards"></div>
+
+      <h2>Добавить счёт или вклад</h2>
+      <p class="muted-small">
+        Синхронизации с банками нет — сумму, ставку и операции вводите вручную.
+        Проценты начисляются каждый день в 00:00 или в конце месяца и выплачиваются
+        ежедневно, в конце месяца или в конце срока. Сумма указывается на дату
+        открытия; если начинаете с текущего остатка — поставьте дату открытия сегодня.
+      </p>
+      <form id="savings-form" class="form savings-form">
+        <label>Название:
+          <input id="savings-name" placeholder="Накопительный счёт" />
+        </label>
+        <label>Банк:
+          <input id="savings-bank" placeholder="Дом.РФ" />
+        </label>
+        <div class="form-grid">
+          <label>Сумма на дату открытия, ₽:
+            <input id="savings-amount" type="number" step="0.01" min="0" value="0" />
+          </label>
+          <label>Дата открытия:
+            <input id="savings-opened" type="date" />
+          </label>
+        </div>
+        <div class="form-grid">
+          <label>Ставка, % годовых:
+            <input id="savings-rate" type="number" step="0.01" min="0" placeholder="16" />
+          </label>
+          <label>Начисление процентов:
+            <select id="savings-accrual">
+              <option value="daily">каждый день (00:00)</option>
+              <option value="monthly">в конце месяца</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-grid">
+          <label>Выплата процентов:
+            <select id="savings-payout">
+              <option value="monthly">в конце месяца</option>
+              <option value="daily">каждый день</option>
+              <option value="end">в конце срока</option>
+            </select>
+          </label>
+          <label>Дата окончания (для «в конце срока»):
+            <input id="savings-end" type="date" />
+          </label>
+        </div>
+        <label class="checkbox-label">
+          <input id="savings-capitalize" type="checkbox" checked />
+          Прибавлять проценты к сумме (капитализация)
+        </label>
+        <div class="toolbar">
+          <button type="submit" id="savings-submit" class="primary">Добавить</button>
+          <button type="button" id="savings-cancel-edit" hidden>Отмена</button>
+        </div>
+      </form>
+      <div id="savings-list"></div>
     </section>
 
     <!-- КАЛЕНДАРЬ -->
@@ -199,6 +263,16 @@
         <label>Ежемесячное пополнение, ₽ (пусто = среднее по истории):
           <input id="calc-pmt" type="number" placeholder="авто" step="100" />
         </label>
+        <label>Цель по доходу, ₽/мес (необязательно):
+          <input id="calc-goal" type="number" placeholder="например, 50000" step="1000" min="0" />
+        </label>
+        <label>Ставка вклада для сравнения, % годовых (необязательно):
+          <input id="calc-compare" type="number" placeholder="например, 16" step="0.1" min="0" />
+        </label>
+        <p class="muted-small calc-note">
+          Сложный процент: выплаты реинвестируются по реальной периодичности
+          объявленных и прогнозных выплат портфеля.
+        </p>
         <button type="submit" class="primary">Рассчитать</button>
       </form>
       <div id="calc-result"></div>
@@ -223,6 +297,19 @@
         </label>
         <button type="submit" class="primary">Сохранить</button>
       </form>
+
+      <h2>Автосинхронизация</h2>
+      <p class="muted-small">
+        Пока приложение открыто и активно, данные будут обновляться с Т-Инвестиций
+        каждые N минут. 0 — выключено; 1440 — раз в сутки.
+      </p>
+      <form id="auto-sync-form" class="form">
+        <label>Интервал, минут:
+          <input id="auto-sync-minutes" type="number" min="0" max="1440" step="1" inputmode="numeric" value="0" />
+        </label>
+        <button type="submit" class="primary">Сохранить</button>
+      </form>
+      <p id="auto-sync-status" class="muted-small"></p>
 
       <h2>Портфели</h2>
       <p class="muted-small">

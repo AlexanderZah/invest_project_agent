@@ -5,6 +5,7 @@
 // Все функции синхронные и работают по in-memory снимку (см. store.js).
 
 import { todayStr, addDays, diffDays } from "./dates.js";
+import { computeSavingsSummary, projectSavingsPayouts } from "./savings.js";
 
 /** Округление q(): вернуть строку с фиксированным числом знаков после запятой. */
 export function q(value, places = 4) {
@@ -59,6 +60,37 @@ function moneyFundRate(store) {
     (a) => a.account_id === null && a.instrument_type === "money_fund" && a.label === "base"
   );
   return row ? row.yield_rate : 0;
+}
+
+/** Вклады и накопительные счета учитываются в общей массе только для «Всех» портфелей. */
+function includeSavings(accountId) {
+  return accountId === null || accountId === undefined;
+}
+
+function storeSavings(store, accountId, today) {
+  if (!includeSavings(accountId)) {
+    return {
+      today,
+      accounts: [],
+      summary: {
+        count: 0,
+        balance: "0.00",
+        accrued_interest: "0.00",
+        paid_interest: "0.00",
+        paid_interest_year: "0.00",
+        total_with_interest: "0.00",
+        monthly_income_estimate: "0.00",
+      },
+    };
+  }
+  return computeSavingsSummary(store.savingsAccounts || [], store.savingsOperations || [], today);
+}
+
+function projectedSavingsIncome(acc, today, months = 12) {
+  return projectSavingsPayouts(acc, acc.operations || [], today, months).reduce(
+    (sum, e) => sum + Number(e.amount || 0),
+    0
+  );
 }
 
 /** _cash_flow_summary(): суммы пополнений и выводов (amount знаковый). */
@@ -211,6 +243,24 @@ export function computePortfolioXirr(store, accountId = null, today = todayStr()
     cashFlows.push({ date: today, amount: totalValue });
   }
 
+  // Вклады и накопительные счета — как отдельные инструменты в общем XIRR.
+  const sav = storeSavings(store, accountId, today);
+  for (const acc of sav.accounts) {
+    const initial = Number(acc.initial_amount) || 0;
+    if (initial > 0 && acc.opened_at) {
+      cashFlows.push({ date: acc.opened_at, amount: -initial });
+    }
+    for (const op of acc.operations || []) {
+      if (!op.date) continue;
+      cashFlows.push({
+        date: op.date,
+        amount: op.type === "withdrawal" ? Number(op.amount) || 0 : -(Number(op.amount) || 0),
+      });
+    }
+    const value = Number(acc.total_with_interest) || 0;
+    if (value > 0) cashFlows.push({ date: today, amount: value });
+  }
+
   const rate = xirr(cashFlows);
 
   let spanDays = 0;
@@ -318,6 +368,27 @@ export function computePaymentCalendar(store, accountId = null, months = 12, tod
     }
   }
 
+  // Проценты по вкладам и накопительным счетам — как прогнозные выплаты.
+  const sav = storeSavings(store, accountId, today);
+  for (const acc of sav.accounts) {
+    const events = projectSavingsPayouts(acc, acc.operations || [], today, months);
+    for (const ev of events) {
+      if (ev.date < today || ev.date > end) continue;
+      const amount = Number(ev.amount) || 0;
+      if (amount <= 0) continue;
+      items.push({
+        date: ev.date,
+        ticker: acc.name,
+        kind: "savings",
+        amount: q(amount, 2),
+        currency: "RUB",
+        status: "forecast",
+        source: "savings",
+      });
+      forecastTotal += amount;
+    }
+  }
+
   items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
   return {
@@ -405,6 +476,22 @@ export function computeForwardYield(store, accountId = null, months = 12, today 
     }
   }
 
+  // Вклады и накопительные счета — как инструменты с фиксированной ставкой.
+  // В стоимость входит начисленный, но ещё не выплаченный процент; в «вложено» —
+  // баланс счёта (без ожидающего выплаты процента), поэтому unrealized = начислено.
+  const sav = storeSavings(store, accountId, today);
+  for (const acc of sav.accounts) {
+    const value = Number(acc.total_with_interest) || 0;
+    const balance = Number(acc.balance) || 0;
+    const inc = projectedSavingsIncome(acc, today, months);
+    totalValue += value;
+    investedValue += balance;
+    incomeForecast += inc;
+    const b = bucket("savings");
+    b.value += value;
+    b.income += inc;
+  }
+
   const mf = buckets.get("money_fund");
   if (mf && mf.value > 0) {
     const mfIncome = (mf.value * moneyFundRate(store)) / 100;
@@ -440,24 +527,253 @@ export function computeForwardYield(store, accountId = null, months = 12, today 
 }
 
 // ============================================================
+//  ГЛАВНЫЕ ПОКАЗАТЕЛИ ДАШБОРДА
+// ============================================================
+
+/**
+ * Изменение стоимости «за сегодня»: текущая стоимость минус последний
+ * снапшот до сегодняшнего дня и минус чистые пополнения/выводы после него.
+ * Возвращает null, если прошлых снапшотов ещё нет.
+ */
+function computeTodayChange(store, accountId, today) {
+  const rows = positionsWithInstruments(store, accountId).filter(({ pos }) => pos.quantity > 0);
+  const sav = storeSavings(store, accountId, today);
+  const savCount = Number(sav.summary.count) || 0;
+  let savToday = 0;
+  let savBase = 0;
+  for (const acc of sav.accounts) {
+    const todayAccrual = Number(acc.today_accrual) || 0;
+    savToday += todayAccrual;
+    savBase += Math.max(0, (Number(acc.total_with_interest) || 0) - todayAccrual);
+  }
+
+  // 1) Сначала — по котировкам: текущая цена против закрытия прошлого торгового
+  // дня (prev_close обновляется при синхронизации из дневных свечей).
+  // Это работает даже без истории снапшотов и обновляется при каждом синке.
+  let apiChange = 0;
+  let apiBase = 0;
+  let apiCount = 0;
+  for (const { pos, inst } of rows) {
+    const value = positionValue(pos);
+    // Фонды и валюта (например, рублёвый остаток) не торгуются дневными свечами:
+    // считаем их изменение за день нулевым, но включаем в базу процента.
+    if (isMoneyFund(inst) || inst.type === "currency") {
+      // Учитываем в базе процента, но не считаем это «котировкой за сегодня».
+      apiBase += value;
+      continue;
+    }
+    const prevClose =
+      inst.prev_close === null || inst.prev_close === undefined ? null : Number(inst.prev_close);
+    const fetched = inst.prev_close_fetched ? String(inst.prev_close_fetched) : null;
+    const validPrev =
+      prevClose !== null &&
+      Number.isFinite(prevClose) &&
+      prevClose > 0 &&
+      (!fetched || fetched === today) &&
+      Number(inst.prev_close_version) >= 2;
+    const currentPrice = Number(pos.current_price) || 0;
+    if (validPrev && currentPrice > 0) {
+      apiChange += (currentPrice - prevClose) * pos.quantity;
+      apiBase += prevClose * pos.quantity;
+      apiCount++;
+    } else {
+      // Для инструмента нет закрытия прошлого дня (например, нет свечей) —
+      // не прячем весь «за сегодня», просто учитываем его стоимость без изменения.
+      apiBase += value;
+    }
+  }
+  if (apiCount > 0) {
+    const change = apiChange + savToday;
+    const base = apiBase + savBase;
+    return {
+      change,
+      pct: base > 0 ? (change / base) * 100 : null,
+      baseDate: null,
+      source: savCount > 0 ? "mixed" : "prev_close",
+    };
+  }
+
+  // 2) Запасной вариант — по снапшотам: текущая стоимость минус последний
+  // снапшот до сегодняшнего дня и минус чистые пополнения/выводы после него.
+  const accounts = store.accounts.filter((a) => isSameAccount(a.id, accountId));
+  let prevTotal = 0;
+  let currentTotal = 0;
+  let flows = 0;
+  let baseDate = null;
+
+  for (const acc of accounts) {
+    const snaps = store.snapshots.filter(
+      (s) => s.account_id === acc.id && s.snapshot_date && s.snapshot_date < today
+    );
+    if (!snaps.length) continue;
+
+    const prev = snaps.reduce((best, s) =>
+      s.snapshot_date > best.snapshot_date ||
+      (s.snapshot_date === best.snapshot_date && s.id > best.id)
+        ? s
+        : best
+    );
+    if (!baseDate || prev.snapshot_date > baseDate) baseDate = prev.snapshot_date;
+    prevTotal += Number(prev.total_value) || 0;
+
+    for (const { pos } of positionsWithInstruments(store, acc.id)) {
+      if (pos.quantity <= 0) continue;
+      currentTotal += positionValue(pos);
+    }
+
+    for (const t of store.trades) {
+      if (!isSameAccount(t.account_id, acc.id)) continue;
+      if (t.trade_type !== "deposit" && t.trade_type !== "withdrawal") continue;
+      if (!t.executed_date) continue;
+      if (t.executed_date > prev.snapshot_date && t.executed_date <= today) {
+        flows += t.amount;
+      }
+    }
+  }
+
+  if (!baseDate) {
+    if (savCount > 0) {
+      return {
+        change: savToday,
+        pct: savBase > 0 ? (savToday / savBase) * 100 : null,
+        baseDate: null,
+        source: "savings",
+      };
+    }
+    return { change: null, pct: null, baseDate: null, source: null };
+  }
+  const change = currentTotal - prevTotal - flows + savToday;
+  const base = prevTotal + savBase;
+  return {
+    change,
+    pct: base > 0 ? (change / base) * 100 : null,
+    baseDate,
+    source: savCount > 0 ? "mixed" : "snapshot",
+  };
+}
+
+/**
+ * Понятные ключевые метрики портфеля (для дашборда):
+ * стоимость и изменение за сегодня / за всё время, полученные выплаты,
+ * прогноз дохода на 12 месяцев.
+ */
+export function computeDashboardMetrics(store, accountId = null, today = todayStr()) {
+  const fy = computeForwardYield(store, accountId, 12, today);
+  const yearStart = `${String(today).slice(0, 4)}-01-01`;
+
+  let receivedTotal = 0;
+  let receivedYear = 0;
+  let receivedDividends = 0;
+  let receivedCoupons = 0;
+  for (const t of store.trades) {
+    if (t.trade_type !== "dividend" && t.trade_type !== "coupon") continue;
+    if (!isSameAccount(t.account_id, accountId)) continue;
+    const amount = Number(t.amount) || 0;
+    receivedTotal += amount;
+    if (t.trade_type === "dividend") receivedDividends += amount;
+    else receivedCoupons += amount;
+    if (t.executed_date && t.executed_date >= yearStart && t.executed_date <= today) {
+      receivedYear += amount;
+    }
+  }
+
+  // Проценты по вкладам/накопительным счетам — как полученный доход.
+  const sav = storeSavings(store, accountId, today);
+  let receivedSavings = 0;
+  let receivedSavingsYear = 0;
+  let savingsAccrued = 0;
+  for (const acc of sav.accounts) {
+    const paid = Number(acc.paid_interest) || 0;
+    const paidYear = Number(acc.paid_interest_year) || 0;
+    receivedSavings += paid;
+    receivedSavingsYear += paidYear;
+    savingsAccrued += Number(acc.accrued_interest) || 0;
+    receivedTotal += paid;
+    receivedYear += paidYear;
+  }
+
+  const totalValue = Number(fy.total_value);
+  const investedValue = Number(fy.invested_value);
+  const unrealizedPnl = totalValue - investedValue;
+  // Прибыль за всё время = нереализованный P&L текущих позиций + полученные выплаты.
+  const allTimeChange = unrealizedPnl + receivedTotal;
+  const allTimePct = investedValue > 0 ? (allTimeChange / investedValue) * 100 : null;
+  const todayChange = computeTodayChange(store, accountId, today);
+
+  return {
+    total_value: fy.total_value,
+    change_today: todayChange.change === null ? null : q(todayChange.change, 2),
+    change_today_pct: todayChange.pct === null ? null : q(todayChange.pct, 2),
+    change_today_from: todayChange.baseDate,
+    change_today_source: todayChange.source || null,
+    change_all_time: q(allTimeChange, 2),
+    change_all_time_pct: allTimePct === null ? null : q(allTimePct, 2),
+    received_income_total: q(receivedTotal, 2),
+    received_income_year: q(receivedYear, 2),
+    received_dividends_total: q(receivedDividends, 2),
+    received_coupons_total: q(receivedCoupons, 2),
+    received_savings_interest: q(receivedSavings, 2),
+    received_savings_interest_year: q(receivedSavingsYear, 2),
+    savings_accrued_interest: q(savingsAccrued, 2),
+    forward_income_total: fy.income_total,
+    forward_income_declared: fy.income_declared,
+    forward_income_forecast: fy.income_forecast,
+    forward_yield_pct: fy.forward_yield_pct,
+    invested_value: fy.invested_value,
+    unrealized_pnl: fy.unrealized_pnl,
+    total_deposits: fy.total_deposits,
+    total_withdrawals: fy.total_withdrawals,
+    net_invested: fy.net_invested,
+  };
+}
+
+// ============================================================
 //  ПРОГНОЗ КАПИТАЛА
 // ============================================================
 
+function paymentFrequencyLabel(datesPerYear, hasSchedule) {
+  if (!hasSchedule) return "ежемесячная капитализация";
+  if (!datesPerYear) return "нет выплат в графике";
+  const exact = {
+    1: "раз в год",
+    2: "2 раза в год",
+    3: "3 раза в год",
+    4: "ежеквартально",
+    6: "раз в 2 месяца",
+    12: "ежемесячно",
+  };
+  if (exact[datesPerYear]) return exact[datesPerYear];
+  return `${datesPerYear} дат`;
+}
+
 export function projectCapital(
   store,
-  { accountId = null, annualRatePct = null, years = 10, monthlyContribution = null, today = todayStr() } = {}
+  {
+    accountId = null,
+    annualRatePct = null,
+    years = 10,
+    monthlyContribution = null,
+    monthlyGoal = null,
+    compareRatePct = null,
+    today = todayStr(),
+  } = {}
 ) {
   let pv = 0;
   for (const { pos } of positionsWithInstruments(store, accountId)) {
     if (pos.quantity <= 0) continue;
     pv += positionValue(pos);
   }
-
-  let rate = annualRatePct;
-  if (rate === null || rate === undefined) {
-    const fy = computeForwardYield(store, accountId, 12, today);
-    rate = Number(fy.forward_yield_pct);
+  const sav = storeSavings(store, accountId, today);
+  for (const acc of sav.accounts) {
+    pv += Number(acc.total_with_interest) || 0;
   }
+
+  const fy = computeForwardYield(store, accountId, 12, today);
+  const rateSource =
+    annualRatePct === null || annualRatePct === undefined ? "forward_yield" : "manual";
+  let rate =
+    rateSource === "forward_yield" ? Number(fy.forward_yield_pct) : Number(annualRatePct);
+  if (!Number.isFinite(rate)) rate = 0;
 
   let contributionSource = "manual";
   let pmt = monthlyContribution;
@@ -466,33 +782,133 @@ export function projectCapital(
     pmt = Number(stats.avg_monthly);
     contributionSource = "auto_avg";
   }
+  pmt = Number(pmt) || 0;
 
-  const r = rate / 100;
-  const pmtAnnual = pmt * 12;
+  const targetRate = rate / 100;
+  const calendar = computePaymentCalendar(store, accountId, 12, today);
 
+  // Реальный график выплат (объявленные + прогнозные) раскладываем по 12 месяцам
+  // от сегодняшнего дня: доли выплат задают периодичность реинвестирования.
+  const monthAmounts = new Array(12).fill(0);
+  const eventDates = new Set();
+  let calendarTotal = 0;
+  for (const item of calendar.items || []) {
+    const amount = Number(item.amount) || 0;
+    if (amount <= 0 || !item.date) continue;
+    const diff = diffDays(today, item.date);
+    if (diff < 0 || diff > 366) continue;
+    const monthIdx = Math.min(11, Math.max(0, Math.floor(diff / 30.4375)));
+    monthAmounts[monthIdx] += amount;
+    calendarTotal += amount;
+    eventDates.add(item.date);
+  }
+
+  const eventRates = new Array(12).fill(0);
+  let compounding = "monthly";
+  if (calendarTotal > 0) {
+    compounding = "schedule";
+    for (let m = 0; m < 12; m++) {
+      eventRates[m] = (monthAmounts[m] / calendarTotal) * targetRate;
+    }
+  } else if (targetRate !== 0) {
+    const monthlyRate = Math.pow(1 + targetRate, 1 / 12) - 1;
+    for (let m = 0; m < 12; m++) eventRates[m] = monthlyRate;
+  }
+
+  let effectiveMultiplier = 1;
+  for (let m = 0; m < 12; m++) effectiveMultiplier *= 1 + eventRates[m];
+  const effectiveYieldPct = (effectiveMultiplier - 1) * 100;
+
+  // Помесячная симуляция: в месяцы выплат доход реинвестируется (сложный процент),
+  // пополнения добавляются в конце каждого месяца.
   const schedule = [];
   let balance = pv;
   for (let year = 1; year <= years; year++) {
-    const interest = balance * r;
-    const endBalance = balance + interest + pmtAnnual;
+    const start = balance;
+    let interest = 0;
+    let contribution = 0;
+    for (let m = 0; m < 12; m++) {
+      const income = balance * eventRates[m];
+      interest += income;
+      balance += income;
+      balance += pmt;
+      contribution += pmt;
+    }
     schedule.push({
       year,
-      start: q(balance, 2),
+      start: q(start, 2),
       interest: q(interest, 2),
-      contribution: q(pmtAnnual, 2),
-      end: q(endBalance, 2),
+      contribution: q(contribution, 2),
+      end: q(balance, 2),
     });
-    balance = endBalance;
+  }
+
+  let goal = null;
+  const goalValue = monthlyGoal === null || monthlyGoal === undefined ? 0 : Number(monthlyGoal);
+  if (Number.isFinite(goalValue) && goalValue > 0) {
+    const requiredCapital = targetRate > 0 ? (goalValue * 12) / targetRate : null;
+    const currentMonthlyIncome = (pv * targetRate) / 12;
+    let goalYears = null;
+    if (targetRate > 0) {
+      if (currentMonthlyIncome >= goalValue) {
+        goalYears = 0;
+      } else {
+        for (const row of schedule) {
+          if ((Number(row.end) * targetRate) / 12 >= goalValue) {
+            goalYears = row.year;
+            break;
+          }
+        }
+      }
+    }
+    goal = {
+      monthly_goal: q(goalValue, 2),
+      required_capital: requiredCapital === null ? null : q(requiredCapital, 2),
+      current_monthly_income: q(currentMonthlyIncome, 2),
+      progress_pct: q((currentMonthlyIncome / goalValue) * 100, 2),
+      years: goalYears,
+      reachable: goalYears !== null,
+    };
+  }
+
+  let depositComparison = null;
+  const compareRateValue =
+    compareRatePct === null || compareRatePct === undefined ? null : Number(compareRatePct);
+  if (compareRateValue !== null && Number.isFinite(compareRateValue) && compareRateValue >= 0) {
+    const compareMonthly = Math.pow(1 + compareRateValue / 100, 1 / 12) - 1;
+    let depositBalance = pv;
+    for (let year = 1; year <= years; year++) {
+      for (let m = 0; m < 12; m++) {
+        depositBalance += depositBalance * compareMonthly;
+        depositBalance += pmt;
+      }
+    }
+    depositComparison = {
+      rate_pct: q(compareRateValue, 4),
+      future_value: q(depositBalance, 2),
+      difference: q(balance - depositBalance, 2),
+    };
   }
 
   return {
     start_value: q(pv, 2),
     annual_rate_pct: q(rate, 4),
+    rate_source: rateSource,
     years,
     monthly_contribution: q(pmt, 2),
     contribution_source: contributionSource,
     future_value: q(balance, 2),
-    total_contributions: q(pmtAnnual * years, 2),
+    total_contributions: q(pmt * 12 * years, 2),
+    compounding,
+    payments_per_year: (calendar.items || []).length,
+    payment_dates_per_year: eventDates.size,
+    payment_frequency_label: paymentFrequencyLabel(eventDates.size, compounding === "schedule"),
+    income_declared: fy.income_declared,
+    income_forecast: fy.income_forecast,
+    income_total: fy.income_total,
+    effective_yield_pct: q(effectiveYieldPct, 4),
+    goal,
+    deposit_comparison: depositComparison,
     schedule,
   };
 }
@@ -556,6 +972,11 @@ function buildInstrumentContext(store, accountId, today) {
     }
   }
 
+  const savings = storeSavings(store, accountId, today);
+  for (const acc of savings.accounts) {
+    totalValue += Number(acc.total_with_interest) || 0;
+  }
+
   return {
     today,
     end,
@@ -569,6 +990,7 @@ function buildInstrumentContext(store, accountId, today) {
     futureDivs,
     pastYearDivs,
     mfRate: moneyFundRate(store),
+    savingsAccounts: savings.accounts,
   };
 }
 
@@ -618,6 +1040,31 @@ function computeInstrumentPosition(ctx, pos, inst) {
 
   const tradeCfs = [...(ctx.tradeCfs.get(ctx.keyOf(pos.account_id, inst.id)) || [])];
 
+  // Изменение за сегодня (к закрытию прошлого торгового дня) для строки инструмента.
+  let dayChange = null;
+  let dayChangePct = null;
+  let dayChangeBase = null;
+  if (isMf || inst.type === "currency") {
+    dayChange = 0;
+    dayChangePct = 0;
+    dayChangeBase = currentValue;
+  } else {
+    const prevClose =
+      inst.prev_close === null || inst.prev_close === undefined ? null : Number(inst.prev_close);
+    const fetched = inst.prev_close_fetched ? String(inst.prev_close_fetched) : null;
+    const validPrev =
+      prevClose !== null &&
+      Number.isFinite(prevClose) &&
+      prevClose > 0 &&
+      (!fetched || fetched === ctx.today) &&
+      Number(inst.prev_close_version) >= 2;
+    if (validPrev && currentPrice > 0) {
+      dayChange = (currentPrice - prevClose) * qty;
+      dayChangePct = ((currentPrice - prevClose) / prevClose) * 100;
+      dayChangeBase = prevClose * qty;
+    }
+  }
+
   return {
     qty,
     avg,
@@ -635,6 +1082,9 @@ function computeInstrumentPosition(ctx, pos, inst) {
     totalPnl,
     totalPnlPct,
     weightPct,
+    dayChange,
+    dayChangePct,
+    dayChangeBase,
     tradeCfs,
   };
 }
@@ -652,6 +1102,77 @@ function xirrFromFlows(tradeCfs, currentValue, today) {
     xirrPeriodDays = diffDays(dates[0], dates[dates.length - 1]);
   }
   return { xirrPct, xirrPeriodDays };
+}
+
+/** Строки вкладов/накопительных счетов в общем списке инструментов. */
+function buildSavingsInstrumentRows(ctx, today) {
+  const rows = [];
+  let invested = 0;
+  let unrealized = 0;
+  let received = 0;
+  let forward = 0;
+
+  for (const acc of ctx.savingsAccounts || []) {
+    const value = Number(acc.total_with_interest) || 0;
+    const principal =
+      (Number(acc.total_deposits) || 0) - (Number(acc.total_withdrawals) || 0);
+    const accrued = Number(acc.accrued_interest) || 0;
+    const paid = Number(acc.paid_interest) || 0;
+    const projected = projectedSavingsIncome(acc, today, 12);
+    const totalPnl = accrued + paid;
+    const todayAccrual = Number(acc.today_accrual) || 0;
+    const todayBase = Math.max(0, value - todayAccrual);
+    const weightPct = ctx.totalValue > 0 ? (value / ctx.totalValue) * 100 : 0;
+    const cost = principal > 0 ? principal : value;
+
+    rows.push({
+      account_id: null,
+      account_ids: [],
+      accounts: [],
+      ticker: acc.name,
+      name: [acc.bank, `${acc.rate}% годовых`].filter(Boolean).join(" · "),
+      type: "savings",
+      is_money_fund: false,
+      currency: "RUB",
+      face_value: null,
+      maturity_date: acc.end_date || null,
+      quantity: "1",
+      avg_price: q(cost, 6),
+      current_price: q(value, 6),
+      current_value: q(value, 2),
+      change_today: q(todayAccrual, 2),
+      change_today_pct: todayBase > 0 ? q((todayAccrual / todayBase) * 100, 2) : "0.00",
+      invested: q(cost, 2),
+      weight_pct: q(weightPct, 2),
+      unrealized_pnl: q(accrued, 2),
+      unrealized_pnl_pct: cost > 0 ? q((accrued / cost) * 100, 2) : "0.00",
+      received_income: q(paid, 2),
+      forward_income_declared: "0.00",
+      forward_income_forecast: q(projected, 2),
+      forward_income_total: q(projected, 2),
+      forward_yield_pct: value > 0 ? q((projected / value) * 100, 2) : "0.00",
+      total_pnl: q(totalPnl, 2),
+      total_pnl_pct: cost > 0 ? q((totalPnl / cost) * 100, 2) : "0.00",
+      xirr_pct: null,
+      xirr_period_days: 0,
+      savings: true,
+      savings_rate: acc.rate,
+      savings_bank: acc.bank,
+      savings_balance: acc.balance,
+      savings_accrued: acc.accrued_interest,
+      savings_paid: acc.paid_interest,
+      savings_opened_at: acc.opened_at,
+      savings_accrual: acc.accrual,
+      savings_payout: acc.payout,
+      savings_capitalize: acc.capitalize,
+    });
+    invested += cost;
+    unrealized += accrued;
+    received += paid;
+    forward += projected;
+  }
+
+  return { rows, invested, unrealized, received, forward };
 }
 
 export function listInstrumentsDetailed(store, accountId = null, today = todayStr()) {
@@ -689,6 +1210,8 @@ export function listInstrumentsDetailed(store, accountId = null, today = todaySt
       avg_price: q(r.avg, 6),
       current_price: q(r.currentPrice, 6),
       current_value: q(r.currentValue, 2),
+      change_today: r.dayChange === null ? null : q(r.dayChange, 2),
+      change_today_pct: r.dayChangePct === null ? null : q(r.dayChangePct, 2),
       invested: q(r.invested, 2),
       weight_pct: q(r.weightPct, 2),
       unrealized_pnl: q(r.unrealizedPnl, 2),
@@ -704,6 +1227,13 @@ export function listInstrumentsDetailed(store, accountId = null, today = todaySt
       xirr_period_days: xirrPeriodDays,
     });
   }
+
+  const savRows = buildSavingsInstrumentRows(ctx, today);
+  for (const row of savRows.rows) instruments.push(row);
+  totalInvested += savRows.invested;
+  totalUnrealized += savRows.unrealized;
+  totalReceived += savRows.received;
+  totalForward += savRows.forward;
 
   instruments.sort((a, b) => Number(b.current_value) - Number(a.current_value));
 
@@ -770,6 +1300,9 @@ export function listInstrumentsGrouped(store, accountId = null, today = todayStr
         receivedIncome: 0,
         forwardDeclared: 0,
         forwardForecast: 0,
+        dayChange: 0,
+        dayChangeBase: 0,
+        dayChangeOk: true,
         tradeCfs: [],
         accounts: [],
       };
@@ -783,6 +1316,12 @@ export function listInstrumentsGrouped(store, accountId = null, today = todayStr
     g.receivedIncome += r.receivedIncome;
     g.forwardDeclared += r.forwardDeclared;
     g.forwardForecast += r.forwardForecast;
+    if (r.dayChange === null || r.dayChange === undefined) {
+      g.dayChangeOk = false;
+    } else {
+      g.dayChange += r.dayChange;
+      g.dayChangeBase += r.dayChangeBase || 0;
+    }
     if (!g.currentPrice && r.currentPrice) g.currentPrice = r.currentPrice;
     // Если дубликат инструмента (старый бэкап) беднее по справочнику — дополняем.
     if (inst.face_value && !g.inst.face_value) g.inst = { ...g.inst, face_value: inst.face_value };
@@ -801,6 +1340,8 @@ export function listInstrumentsGrouped(store, accountId = null, today = todayStr
       avg_price: q(r.avg, 6),
       current_price: q(r.currentPrice, 6),
       current_value: q(r.currentValue, 2),
+      change_today: r.dayChange === null ? null : q(r.dayChange, 2),
+      change_today_pct: r.dayChangePct === null ? null : q(r.dayChangePct, 2),
       invested: q(r.invested, 2),
       weight_pct: q(r.weightPct, 2),
       unrealized_pnl: q(r.unrealizedPnl, 2),
@@ -829,6 +1370,9 @@ export function listInstrumentsGrouped(store, accountId = null, today = todayStr
     const totalPnl = unrealizedPnl + g.receivedIncome;
     const totalPnlPct = invested > 0 ? (totalPnl / invested) * 100 : 0;
     const weightPct = ctx.totalValue > 0 ? (currentValue / ctx.totalValue) * 100 : 0;
+    const dayChange = g.dayChangeOk ? g.dayChange : null;
+    const dayChangePct =
+      g.dayChangeOk && g.dayChangeBase > 0 ? (g.dayChange / g.dayChangeBase) * 100 : null;
     const { xirrPct, xirrPeriodDays } = xirrFromFlows(g.tradeCfs, currentValue, today);
 
     instruments.push({
@@ -847,6 +1391,8 @@ export function listInstrumentsGrouped(store, accountId = null, today = todayStr
       avg_price: q(avgPrice, 6),
       current_price: q(g.currentPrice, 6),
       current_value: q(currentValue, 2),
+      change_today: dayChange === null ? null : q(dayChange, 2),
+      change_today_pct: dayChangePct === null ? null : q(dayChangePct, 2),
       invested: q(invested, 2),
       weight_pct: q(weightPct, 2),
       unrealized_pnl: q(unrealizedPnl, 2),
@@ -862,6 +1408,13 @@ export function listInstrumentsGrouped(store, accountId = null, today = todayStr
       xirr_period_days: xirrPeriodDays,
     });
   }
+
+  const savRows = buildSavingsInstrumentRows(ctx, today);
+  for (const row of savRows.rows) instruments.push(row);
+  totalInvested += savRows.invested;
+  totalUnrealized += savRows.unrealized;
+  totalReceived += savRows.received;
+  totalForward += savRows.forward;
 
   instruments.sort((a, b) => Number(b.current_value) - Number(a.current_value));
 

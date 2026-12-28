@@ -98,6 +98,20 @@ export function createStore(raw = {}) {
       yield_rate: num(a.yield_rate),
       label: a.label || "base",
     })),
+    savingsAccounts: (raw.savings_accounts || []).map((a) => ({
+      ...a,
+      id: num(a.id),
+      initial_amount: num(a.initial_amount),
+      rate: num(a.rate),
+      capitalize: a.capitalize !== false,
+    })),
+    savingsOperations: (raw.savings_operations || []).map((o) => ({
+      ...o,
+      id: num(o.id),
+      account_id: num(o.account_id),
+      amount: num(o.amount),
+      date: toDateStr(o.date),
+    })),
   };
 
   store.instrumentsById = new Map(store.instruments.map((i) => [i.id, i]));

@@ -78,6 +78,22 @@ export class TinkoffClient {
     );
   }
 
+  // ---------- Котировки ----------
+
+  /** Дневные свечи за период (для закрытия прошлого торгового дня). */
+  async getCandles(figi, fromDate, toDate, interval = "CANDLE_INTERVAL_DAY") {
+    const data = await this._post(
+      "/tinkoff.public.invest.api.contract.v1.MarketDataService/GetCandles",
+      {
+        instrumentId: figi,
+        from: new Date(fromDate).toISOString(),
+        to: new Date(toDate).toISOString(),
+        interval,
+      }
+    );
+    return data.candles || [];
+  }
+
   // ---------- Справочник инструментов ----------
 
   /** Основная информация об инструменте (русское название, ISIN, тип). */

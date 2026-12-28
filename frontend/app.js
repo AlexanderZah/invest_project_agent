@@ -11,6 +11,7 @@ import {
   schedulePayoutNotifications,
 } from "./js/core/notifications.js";
 import { downloadBackup, restoreBackupFromFile } from "./js/core/backup.js";
+import { todayStr } from "./js/core/dates.js";
 
 const API = "";
 
@@ -126,6 +127,7 @@ function activateTab(tab) {
     closeInstrumentCard();
     loadInstruments();
   }
+  if (tab === "savings") loadSavings();
   if (tab === "calendar") loadCalendar();
   if (tab === "calculator") {
     loadAccountsIntoSelects().then(() => {
@@ -142,42 +144,299 @@ document.querySelectorAll(".tabs button").forEach((btn) => {
   btn.addEventListener("click", () => activateTab(btn.dataset.tab));
 });
 
+// Переключатель «За сегодня / За всё время» на дашборде и переходы из виджетов
+document.addEventListener("click", (e) => {
+  const periodBtn = e.target.closest("[data-summary-period]");
+  if (periodBtn) {
+    const period = periodBtn.dataset.summaryPeriod;
+    if (period === "today" || period === "all") {
+      summaryPeriod = period;
+      saveSummaryPeriod();
+      renderSummary();
+    }
+    return;
+  }
+  const gotoBtn = e.target.closest("[data-goto-tab]");
+  if (gotoBtn) activateTab(gotoBtn.dataset.gotoTab);
+});
+
 // ---------- Дашборд ----------
+
+const SUMMARY_PERIOD_KEY = "dashboard-change-period";
+let summaryPeriod = loadSummaryPeriod();
+let summaryData = null;
+
+function loadSummaryPeriod() {
+  try {
+    return localStorage.getItem(SUMMARY_PERIOD_KEY) === "all" ? "all" : "today";
+  } catch (e) {
+    return "today";
+  }
+}
+
+function saveSummaryPeriod() {
+  try {
+    localStorage.setItem(SUMMARY_PERIOD_KEY, summaryPeriod);
+  } catch (e) {
+    // localStorage может быть недоступен — не критично.
+  }
+}
+
+function fmtSignedMoney(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  return (n > 0 ? "+" : "") + fmtMoney(n);
+}
+
+function fmtSignedPct(value) {
+  if (value === null || value === undefined) return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  return (n > 0 ? "+" : "") + fmtPct(n);
+}
+
+function changeClass(value) {
+  if (value === null || value === undefined) return "";
+  const n = Number(value);
+  if (!Number.isFinite(n) || n === 0) return "";
+  return n > 0 ? "positive" : "negative";
+}
+
+function summaryChangeFor(metrics, period) {
+  const m = metrics || {};
+  if (period === "all") {
+    return {
+      value: m.change_all_time ?? null,
+      pct: m.change_all_time_pct ?? null,
+      title: "За всё время",
+    };
+  }
+  return {
+    value: m.change_today ?? null,
+    pct: m.change_today_pct ?? null,
+    title: "За сегодня",
+    from: m.change_today_from || null,
+    source: m.change_today_source || null,
+  };
+}
+
+function fallbackMetrics(data) {
+  return {
+    total_value: data.total_value,
+    change_today: null,
+    change_today_pct: null,
+    change_today_from: null,
+    change_today_source: null,
+    change_all_time: null,
+    change_all_time_pct: null,
+    received_income_total: "0",
+    received_income_year: "0",
+    received_dividends_total: "0",
+    received_coupons_total: "0",
+    received_savings_interest: "0",
+    received_savings_interest_year: "0",
+    savings_accrued_interest: "0",
+    forward_income_total: data.total_income,
+    forward_income_declared: "0",
+    forward_income_forecast: "0",
+    forward_yield_pct: data.total_forward_yield_pct,
+    invested_value: "0",
+    unrealized_pnl: "0",
+    total_deposits: "0",
+    total_withdrawals: "0",
+    net_invested: "0",
+  };
+}
+
+function summaryHeroHtml(m, period = summaryPeriod, title = "Стоимость портфеля") {
+  const ch = summaryChangeFor(m, period);
+  const valueHtml =
+    ch.value === null
+      ? '<span class="muted-small">—</span>'
+      : `<span class="${changeClass(ch.value)}">${fmtSignedMoney(ch.value)}${
+          ch.pct === null ? "" : ` (${fmtSignedPct(ch.pct)})`
+        }</span>`;
+  let hint;
+  if (period === "today") {
+    if (ch.value === null) hint = "появится после синхронизации с Т-Инвестиций";
+    else if (ch.source === "prev_close") hint = "к закрытию прошлого торгового дня · обновляется при синхронизации";
+    else if (ch.source === "mixed") hint = "к закрытию прошлого дня и процентам по вкладам · обновляется при синхронизации";
+    else if (ch.source === "savings") hint = "по начисленным процентам за сегодня · обновляется при синхронизации";
+    else if (ch.from) hint = `к снапшоту от ${fmtDate(ch.from)} · обновляется при синхронизации`;
+    else hint = "обновляется при синхронизации";
+  } else {
+    hint = "нереализ. P&L + полученные выплаты · по текущим ценам";
+  }
+  return `
+    <div class="card summary-hero">
+      <div class="summary-hero-head">
+        <div>
+          <h3>${escapeHtml(title)}</h3>
+          <div class="value">${fmtMoney(m.total_value)}</div>
+        </div>
+        <div class="segmented" role="group" aria-label="Период изменения">
+          <button type="button" data-summary-period="today" class="${period === "today" ? "active" : ""}" aria-pressed="${period === "today"}">За сегодня</button>
+          <button type="button" data-summary-period="all" class="${period === "all" ? "active" : ""}" aria-pressed="${period === "all"}">За всё время</button>
+        </div>
+      </div>
+      <div class="change-line">${valueHtml} <span class="muted-small">${ch.title} · ${hint}</span></div>
+    </div>
+  `;
+}
+
+function summaryKeyMetricsHtml(m, xirrPct, xirrPeriodDays, savings) {
+  const allTimeValue =
+    m.change_all_time === null || m.change_all_time === undefined
+      ? "—"
+      : fmtSignedMoney(m.change_all_time);
+  const allTimePct =
+    m.change_all_time_pct === null || m.change_all_time_pct === undefined
+      ? ""
+      : ` <span class="metric-pct">(${fmtSignedPct(m.change_all_time_pct)})</span>`;
+  const savingsCard =
+    savings && Number(savings.count) > 0
+      ? `
+    <div class="card metric-card">
+      <div class="card-head-row">
+        <h3>Накопления и вклады</h3>
+        <button type="button" class="link-btn" data-goto-tab="savings">Открыть →</button>
+      </div>
+      <div class="value">${fmtMoney(savings.total_with_interest)}</div>
+      <div class="row"><span>На счетах</span><span>${fmtMoney(savings.balance)}</span></div>
+      <div class="row"><span>Начислено (не выплачено)</span><span class="forecast">${fmtMoney(savings.accrued_interest)}</span></div>
+      <div class="row"><span>Получено процентов</span><span class="positive">${fmtMoney(savings.paid_interest)}</span></div>
+    </div>
+  `
+      : "";
+  return `
+    <div class="card metric-card">
+      <h3>Получено доходов</h3>
+      <div class="value">${fmtMoney(m.received_income_total)}</div>
+      <div class="row"><span>В этом году</span><span>${fmtMoney(m.received_income_year)}</span></div>
+      <div class="row"><span>Дивиденды</span><span>${fmtMoney(m.received_dividends_total)}</span></div>
+      <div class="row"><span>Купоны</span><span>${fmtMoney(m.received_coupons_total)}</span></div>
+      <div class="row"><span>Проценты по вкладам</span><span class="positive">${fmtMoney(m.received_savings_interest)}</span></div>
+    </div>
+    <div class="card metric-card">
+      <h3>Прогноз дохода на год</h3>
+      <div class="value positive">${fmtMoney(m.forward_income_total)}</div>
+      <div class="row"><span>Объявлено</span><span>${fmtMoney(m.forward_income_declared)}</span></div>
+      <div class="row"><span>Прогноз</span><span class="forecast">${fmtMoney(m.forward_income_forecast)}</span></div>
+      <div class="row"><span>Доходность</span><span class="positive">${fmtPct(m.forward_yield_pct)}</span></div>
+    </div>
+    <div class="card metric-card">
+      <h3>Прибыль за всё время</h3>
+      <div class="value ${changeClass(m.change_all_time)}">${allTimeValue}${allTimePct}</div>
+      <div class="row"><span>Нереализ. P&amp;L</span><span class="${changeClass(m.unrealized_pnl)}">${fmtSignedMoney(m.unrealized_pnl)}</span></div>
+      <div class="row"><span>Получено выплат</span><span>${fmtMoney(m.received_income_total)}</span></div>
+      <div class="row"><span>XIRR</span><span>${fmtXirr(xirrPct, xirrPeriodDays)}</span></div>
+    </div>
+    ${savingsCard}
+  `;
+}
+
+function renderSummary() {
+  const data = summaryData;
+  if (!data) return;
+  const m = data.metrics || fallbackMetrics(data);
+
+  const summaryEl = document.getElementById("summary");
+  if (summaryEl) summaryEl.innerHTML = summaryHeroHtml(m, summaryPeriod);
+
+  const keyEl = document.getElementById("key-metrics");
+  if (keyEl) {
+    keyEl.innerHTML = summaryKeyMetricsHtml(
+      m,
+      data.total_xirr_pct,
+      data.total_xirr_period_days,
+      data.savings
+    );
+  }
+
+  const accEl = document.getElementById("accounts");
+  if (accEl) {
+    accEl.innerHTML = "";
+    for (const a of data.accounts || []) {
+      const fy = a.forward_yield || {};
+      const am = a.metrics || fallbackMetrics({ total_value: fy.total_value, total_income: fy.income_total, total_forward_yield_pct: fy.forward_yield_pct });
+      const xirr = a.xirr || {};
+      const typeLabel = a.account_type === "iis" ? "ИИС" : "Обычный";
+      const ch = summaryChangeFor(am, summaryPeriod);
+      const chgHtml =
+        ch.value === null
+          ? "—"
+          : `${fmtSignedMoney(ch.value)}${ch.pct === null ? "" : ` (${fmtSignedPct(ch.pct)})`}`;
+      accEl.innerHTML += `
+        <div class="card account-card">
+          <h3>${escapeHtml(a.name)} · ${typeLabel}</h3>
+          <div class="value">${fmtMoney(am.total_value ?? fy.total_value)}</div>
+          <div class="row"><span>${summaryPeriod === "all" ? "За всё время" : "За сегодня"}</span><span class="${changeClass(ch.value)}">${chgHtml}</span></div>
+          <div class="row"><span>Получено выплат</span><span>${fmtMoney(am.received_income_total ?? 0)}</span></div>
+          <div class="row"><span>Прогноз на год</span><span class="positive">${fmtMoney(am.forward_income_total ?? fy.income_total)}</span></div>
+          <div class="row"><span>Доходность</span><span class="positive">${fmtPct(am.forward_yield_pct ?? fy.forward_yield_pct)}</span></div>
+          <div class="row"><span>XIRR</span><span>${fmtXirr(xirr.xirr_pct, xirr.period_days)}</span></div>
+          <details class="card-more">
+            <summary>Подробнее</summary>
+            <div class="row"><span>Пополнено</span><span>${fmtMoney(fy.total_deposits)}</span></div>
+            <div class="row"><span>Выведено</span><span>${fmtMoney(fy.total_withdrawals)}</span></div>
+            <div class="row"><span>Вложено чистыми</span><span>${fmtMoney(fy.net_invested)}</span></div>
+            <div class="row"><span>Себестоимость</span><span>${fmtMoney(fy.invested_value)}</span></div>
+            <div class="row"><span>Нереал. P&amp;L</span><span class="${Number(fy.unrealized_pnl) >= 0 ? "positive" : "negative"}">${fmtMoney(fy.unrealized_pnl)}</span></div>
+          </details>
+        </div>
+      `;
+    }
+  }
+
+  renderUpcoming(data);
+}
+
+function renderUpcoming(data) {
+  const el = document.getElementById("upcoming-payments");
+  if (!el) return;
+  const items = (data.upcoming_payments || []).slice(0, 5);
+  if (!items.length) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  el.hidden = false;
+  el.innerHTML = `
+    <div class="upcoming-head">
+      <h3>Ближайшие выплаты</h3>
+      <button type="button" class="link-btn" data-goto-tab="calendar">Весь календарь →</button>
+    </div>
+    <div class="upcoming-list">
+      ${items
+        .map((p) => {
+          const kind = p.kind === "coupon" ? "Купон" : p.kind === "savings" ? "Проценты" : "Дивиденд";
+          const days = daysUntil(p.date);
+          const daysText =
+            days === null ? "" : days === 0 ? "сегодня" : days > 0 ? `через ${days} дн.` : `${-days} дн. назад`;
+          const badge =
+            p.status === "forecast" ? "прогноз" : p.status === "paid" ? "выплачено" : "объявлено";
+          return `
+            <div class="row payout-row upcoming-row">
+              <span class="upcoming-left">
+                <span><b>${fmtDate(p.date)}</b> · ${escapeHtml(p.ticker || "")} · ${kind}</span>
+                ${daysText ? `<span class="muted-small">${daysText}</span>` : ""}
+              </span>
+              <span class="upcoming-right ${p.status === "forecast" ? "forecast" : ""}">
+                ${fmtMoney(p.amount)} <span class="badge ${p.status}">${badge}</span>
+              </span>
+            </div>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+}
 
 async function loadSummary() {
   try {
     const data = await api("/api/analytics/summary");
-
-    const summaryEl = document.getElementById("summary");
-    summaryEl.innerHTML = `
-      <div class="card">
-        <h3>Всего в портфелях</h3>
-        <div class="value">${fmtMoney(data.total_value)}</div>
-        <div class="row"><span>Годовой доход</span><span>${fmtMoney(data.total_income)}</span></div>
-        <div class="row"><span>Forward Yield</span><span class="positive">${fmtPct(data.total_forward_yield_pct)}</span></div>
-        <div class="row"><span>XIRR <span class="info-icon" title="XIRR — money-weighted годовая доходность с учётом времени. Не считается при истории меньше 30 дней.">?</span></span><span>${fmtXirr(data.total_xirr_pct, data.total_xirr_period_days)}</span></div>
-      </div>
-    `;
-
-    const accEl = document.getElementById("accounts");
-    accEl.innerHTML = "";
-    for (const a of data.accounts) {
-      const fy = a.forward_yield;
-      const xirr = a.xirr || {};
-      const typeLabel = a.account_type === "iis" ? "ИИС" : "Обычный";
-      const netRow = Number(fy.net_invested);
-      const wdRow = Number(fy.total_withdrawals);
-      accEl.innerHTML += `
-        <div class="card">
-          <h3>${a.name} · ${typeLabel}</h3>
-          <div class="value">${fmtMoney(fy.total_value)}</div>
-          <div class="row"><span>Пополнено</span><span>${fmtMoney(fy.total_deposits)}</span></div>
-          <div class="row"><span>Выведено</span><span>${fmtMoney(wdRow)}</span></div>
-          <div class="row"><span>Вложено чистыми</span><span>${fmtMoney(netRow)}</span></div>
-          <div class="row"><span>Себестоимость</span><span>${fmtMoney(fy.invested_value)}</span></div>
-          <div class="row"><span>Нереализ. P&L</span><span class="${Number(fy.unrealized_pnl) >= 0 ? "positive" : "negative"}">${fmtMoney(fy.unrealized_pnl)}</span></div>
-      `;
-    }
+    summaryData = data;
+    renderSummary();
   } catch (e) {
     toast("Ошибка загрузки сводки: " + e.message);
   }
@@ -254,6 +513,67 @@ function initInstAccountChips() {
     saveInstSelectedAccounts();
     renderInstAccountChips();
     loadInstruments();
+  });
+}
+
+// Фильтр по типу инструментов (чипы) + данные метрик для сводки вкладки.
+const INST_TYPE_STORAGE_KEY = "inst-type-filter";
+const INST_TYPE_OPTIONS = [
+  { value: "all", label: "Все" },
+  { value: "stock", label: "Акции" },
+  { value: "bond", label: "Облигации" },
+  { value: "etf", label: "ETF" },
+  { value: "money_fund", label: "Фонды" },
+  { value: "savings", label: "Вклады" },
+  { value: "other", label: "Другое" },
+];
+let instTypeFilter = loadInstTypeFilter();
+
+function loadInstTypeFilter() {
+  try {
+    const saved = localStorage.getItem(INST_TYPE_STORAGE_KEY);
+    if (INST_TYPE_OPTIONS.some((o) => o.value === saved)) return saved;
+  } catch (e) {
+    // localStorage может быть недоступен.
+  }
+  return "all";
+}
+
+function saveInstTypeFilter() {
+  try {
+    localStorage.setItem(INST_TYPE_STORAGE_KEY, instTypeFilter);
+  } catch (e) {
+    // не критично
+  }
+}
+
+function instRowTypeKey(it) {
+  if (it.is_money_fund) return "money_fund";
+  return it.type || "other";
+}
+
+function renderInstTypeChips() {
+  const el = document.getElementById("inst-type-filter");
+  if (!el) return;
+  el.innerHTML = INST_TYPE_OPTIONS.map((o) => {
+    const active = instTypeFilter === o.value;
+    return `<button type="button" class="chip${active ? " active" : ""}" data-type-chip="${o.value}" aria-pressed="${active}">${o.label}</button>`;
+  }).join("");
+}
+
+function initInstTypeFilter() {
+  renderInstTypeChips();
+  const el = document.getElementById("inst-type-filter");
+  if (!el) return;
+  el.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-type-chip]");
+    if (!btn) return;
+    const value = btn.dataset.typeChip;
+    if (!INST_TYPE_OPTIONS.some((o) => o.value === value)) return;
+    instTypeFilter = value;
+    saveInstTypeFilter();
+    renderInstTypeChips();
+    renderInstrumentsTable();
   });
 }
 
@@ -562,6 +882,7 @@ const TYPE_LABELS = {
   stock: "Акция",
   etf: "ETF",
   currency: "Валюта",
+  savings: "Вклад",
   other: "Прочее",
 };
 
@@ -611,6 +932,7 @@ const INST_SORT_KEYS = new Set([
   "current_price",
   "current_value",
   "weight_pct",
+  "total_pnl_pct",
   "unrealized_pnl_pct",
   "forward_income_total",
 ]);
@@ -665,6 +987,8 @@ function loadInstSort() {
     const saved = JSON.parse(raw);
     if (!saved || typeof saved.key !== "string") return;
     if (saved.dir !== "asc" && saved.dir !== "desc") return;
+    // Старый ключ сортировки «P&L %» теперь называется «Прибыль за всё время».
+    if (saved.key === "unrealized_pnl_pct") saved.key = "total_pnl_pct";
     if (!INST_SORT_KEYS.has(saved.key)) return;
     instSort = { key: saved.key, dir: saved.dir };
   } catch (e) {
@@ -889,19 +1213,28 @@ function renderInstrumentsTable() {
   const tbody = document.getElementById("inst-body");
   if (!tbody) return;
 
-  // Диаграмма весов всегда показывает весь выбранный набор портфелей
-  // (поиск фильтрует только таблицу).
+  // Фильтр по типу применяется и к диаграмме весов, и к таблице;
+  // поиск фильтрует только таблицу.
   const allRows = sortInstruments(instrumentsData);
-  instWeightRows = allRows;
-  renderInstWeights(allRows);
+  const typeRows =
+    instTypeFilter === "all"
+      ? allRows
+      : allRows.filter((it) => instRowTypeKey(it) === instTypeFilter);
+  instWeightRows = typeRows;
+  renderInstWeights(typeRows);
 
   const query = instSearch.trim().toLowerCase();
-  const rows = query ? allRows.filter((it) => instRowMatches(it, query)) : allRows;
+  const rows = query ? typeRows.filter((it) => instRowMatches(it, query)) : typeRows;
   instRows = rows;
 
   if (!allRows.length) {
     tbody.innerHTML =
       '<tr><td colspan="7" style="text-align:center;color:var(--muted)">Нет инструментов в портфеле</td></tr>';
+    return;
+  }
+  if (!typeRows.length) {
+    tbody.innerHTML =
+      '<tr><td colspan="7" style="text-align:center;color:var(--muted)">Нет инструментов этого типа</td></tr>';
     return;
   }
   if (!rows.length) {
@@ -917,10 +1250,20 @@ function renderInstrumentsTable() {
         .filter(Boolean)
         .map((a) => `<span class="tag">${escapeHtml(a.name)}</span>`)
         .join("");
-      const pnlClass = pctClass(it.unrealized_pnl_pct);
       const isForecast =
         Number(it.forward_income_forecast) > 0 && Number(it.forward_income_declared) === 0;
       const weight = Number(it.weight_pct) || 0;
+      const dayChange = it.change_today;
+      const dayChangePct = it.change_today_pct;
+      const dayChangeHtml =
+        dayChange === null || dayChange === undefined
+          ? '<span class="muted-small">—</span>'
+          : `<span class="${changeClass(dayChange)}">${fmtSignedMoney(dayChange)}${
+              dayChangePct === null || dayChangePct === undefined
+                ? ""
+                : ` (${fmtSignedPct(dayChangePct)})`
+            }</span>`;
+      const totalPnlClass = pctClass(it.total_pnl_pct);
 
       return `
         <tr class="inst-row" data-idx="${idx}" tabindex="0" role="button"
@@ -935,18 +1278,23 @@ function renderInstrumentsTable() {
               </span>
             </div>
           </td>
-          <td data-label="Кол-во">${fmtQty(it.quantity)}</td>
-          <td data-label="Цена">${fmtMoney(it.current_price)}</td>
-          <td data-label="Стоимость">${fmtMoney(it.current_value)}</td>
+          <td data-label="Кол-во">${it.type === "savings" ? "—" : fmtQty(it.quantity)}</td>
+          <td data-label="Цена">${it.type === "savings" ? "—" : fmtMoney(it.current_price)}</td>
+          <td data-label="Стоимость">
+            <div class="value-cell">
+              <b>${fmtMoney(it.current_value)}</b>
+              <span class="change-sub" title="Изменение за сегодня к закрытию прошлого торгового дня">${dayChangeHtml}</span>
+            </div>
+          </td>
           <td data-label="Вес">
             <div class="weight-cell">
               <span>${fmtPct(it.weight_pct)}</span>
               <span class="weight-bar"><span style="width:${Math.min(100, Math.max(2, weight))}%"></span></span>
             </div>
           </td>
-          <td data-label="P&amp;L" class="${pnlClass}">
-            ${fmtPct(it.unrealized_pnl_pct)}<br>
-            <span class="muted-small">${fmtMoney(it.unrealized_pnl)}</span>
+          <td data-label="Прибыль за всё время" class="${totalPnlClass}">
+            ${fmtPct(it.total_pnl_pct)}<br>
+            <span class="muted-small ${totalPnlClass}">${fmtSignedMoney(it.total_pnl)}</span>
           </td>
           <td data-label="Доход">
             ${fmtMoney(it.forward_income_total)}
@@ -974,16 +1322,43 @@ function renderInstrumentCard(it) {
     .map((a) => `<span class="tag">${escapeHtml(a.name)}</span>`)
     .join("");
   const typeLabel = instTypeLabel(it);
+  const isSavings = it.type === "savings";
   const isForecast =
     Number(it.forward_income_forecast) > 0 && Number(it.forward_income_declared) === 0;
+  const changeTodayHtml =
+    it.change_today === null || it.change_today === undefined
+      ? "—"
+      : `${fmtSignedMoney(it.change_today)}${
+          it.change_today_pct === null || it.change_today_pct === undefined
+            ? ""
+            : ` (${fmtSignedPct(it.change_today_pct)})`
+        }`;
 
-  const positionCard = `
+  const positionCard = isSavings
+    ? `
+    <div class="card">
+      <h3>Вклад / накопительный счёт</h3>
+      ${instRow("На счёте", fmtMoney(it.savings_balance ?? it.current_value))}
+      ${instRow("Начислено (не выплачено)", fmtMoney(it.savings_accrued), "forecast")}
+      ${instRow("Стоимость с процентами", `<b>${fmtMoney(it.current_value)}</b>`)}
+      ${instRow("Изменение за сегодня", changeTodayHtml, changeClass(it.change_today))}
+      ${instRow("Вес в портфеле", fmtPct(it.weight_pct))}
+      ${instRow("Вложено", fmtMoney(it.invested))}
+      ${instRow(
+        "Прибыль за всё время",
+        `${fmtMoney(it.total_pnl)} · ${fmtPct(it.total_pnl_pct)}`,
+        pctClass(it.total_pnl_pct)
+      )}
+    </div>
+  `
+    : `
     <div class="card">
       <h3>Позиция</h3>
       ${instRow("Количество", fmtQty(it.quantity))}
       ${instRow("Текущая цена", fmtMoney(it.current_price))}
       ${instRow("Средняя цена", fmtMoney(it.avg_price))}
       ${instRow("Стоимость", `<b>${fmtMoney(it.current_value)}</b>`)}
+      ${instRow("Изменение за сегодня", changeTodayHtml, changeClass(it.change_today))}
       ${instRow("Вес в портфеле", fmtPct(it.weight_pct))}
       ${instRow("Вложено", fmtMoney(it.invested))}
       ${instRow(
@@ -1015,7 +1390,26 @@ function renderInstrumentCard(it) {
     `;
   }
 
-  const incomeCard = `
+  const investedNum = Number(it.invested);
+  const yocPct =
+    investedNum > 0 ? (Number(it.forward_income_total) / investedNum) * 100 : null;
+
+  const incomeCard = isSavings
+    ? `
+    <div class="card">
+      <h3>Доходность</h3>
+      ${instRow("Получено процентов", fmtMoney(it.savings_paid ?? it.received_income))}
+      ${instRow("Ставка", fmtPct(it.savings_rate))}
+      ${instRow("Годовой доход (прогноз)", fmtMoney(it.forward_income_total), "forecast")}
+      ${instRow("Forward Yield", fmtPct(it.forward_yield_pct), "positive")}
+      ${instRow(
+        "Итого P&amp;L",
+        `${fmtMoney(it.total_pnl)} · ${fmtPct(it.total_pnl_pct)}`,
+        pctClass(it.total_pnl_pct)
+      )}
+    </div>
+  `
+    : `
     <div class="card">
       <h3>Доходность</h3>
       ${instRow("Получено выплат", fmtMoney(it.received_income))}
@@ -1027,6 +1421,11 @@ function renderInstrumentCard(it) {
       ${instRow("в т.ч. прогноз", fmtMoney(it.forward_income_forecast), "forecast")}
       ${instRow("Forward Yield", fmtPct(it.forward_yield_pct), "positive")}
       ${instRow(
+        "Доходность к вложенному (YoC)",
+        yocPct === null ? "—" : fmtPct(yocPct),
+        "positive"
+      )}
+      ${instRow(
         "Итого P&amp;L",
         `${fmtMoney(it.total_pnl)} · ${fmtPct(it.total_pnl_pct)}`,
         pctClass(it.total_pnl_pct)
@@ -1037,7 +1436,7 @@ function renderInstrumentCard(it) {
 
   // Блок облигации — только для облигаций (номинал / дата погашения из T-Invest)
   let bondCard = "";
-  if (it.type === "bond" || it.face_value || it.maturity_date) {
+  if (!isSavings && (it.type === "bond" || it.face_value || it.maturity_date)) {
     if (it.face_value || it.maturity_date) {
       const days = daysUntil(it.maturity_date);
       const daysText = days === null ? "—" : days >= 0 ? `${days} дн.` : `${-days} дн. назад`;
@@ -1072,7 +1471,11 @@ function renderInstrumentCard(it) {
         </div>
         <div class="inst-price">
           <div class="value">${fmtMoney(it.current_value)}</div>
-          <div class="muted-small">${fmtQty(it.quantity)} шт · ${fmtMoney(it.current_price)}</div>
+          <div class="muted-small">${
+            isSavings
+              ? `${fmtPct(it.savings_rate)} годовых${it.savings_bank ? ` · ${escapeHtml(it.savings_bank)}` : ""}`
+              : `${fmtQty(it.quantity)} шт · ${fmtMoney(it.current_price)}`
+          }</div>
         </div>
       </div>
       <div class="cards">
@@ -1138,7 +1541,7 @@ async function loadInstrumentPayouts(it) {
     target.className = "";
     target.innerHTML = rows
       .map((p) => {
-        const kind = p.kind === "coupon" ? "Купон" : "Дивиденд";
+        const kind = p.kind === "coupon" ? "Купон" : p.kind === "savings" ? "Проценты" : "Дивиденд";
         const badge =
           p.status === "forecast" ? "прогноз" : p.status === "paid" ? "выплачено" : "объявлено";
         return `
@@ -1267,23 +1670,6 @@ async function loadInstruments() {
   try {
     const data = await api(url);
 
-    const summaryEl = document.getElementById("inst-summary");
-    summaryEl.innerHTML = `
-      <div class="card">
-        <h3>Всего · ${data.count} инстр.</h3>
-        <div class="value">${fmtMoney(data.total_value)}</div>
-        <div class="row"><span>Пополнено</span><span>${fmtMoney(data.total_deposits)}</span></div>
-        <div class="row"><span>Выведено</span><span>${fmtMoney(data.total_withdrawals)}</span></div>
-        <div class="row"><span>Вложено чистыми</span><span>${fmtMoney(data.net_invested)}</span></div>
-        <div class="row"><span>Себестоимость позиций</span><span>${fmtMoney(data.total_invested)}</span></div>
-        <div class="row"><span>Нереал. P&L</span><span class="${Number(data.total_unrealized_pnl) >= 0 ? "positive" : "negative"}">${fmtMoney(data.total_unrealized_pnl)}</span></div>
-        <div class="row"><span>Получено выплат</span><span>${fmtMoney(data.total_received_income)}</span></div>
-        <div class="row"><span>Годовой доход</span><span class="positive">${fmtMoney(data.total_forward_income)}</span></div>
-        <div class="row"><span>Итого P&L (себест.)</span><span class="${Number(data.total_pnl) >= 0 ? "positive" : "negative"}">${fmtMoney(data.total_pnl)}</span></div>
-        <div class="row"><span>Итого P&L (нетто)</span><span class="${Number(data.total_pnl_net) >= 0 ? "positive" : "negative"}">${fmtMoney(data.total_pnl_net)}</span></div>
-      </div>
-    `;
-
     instrumentsData = data.instruments || [];
     renderInstrumentsTable();
     updateInstSortIndicators();
@@ -1319,6 +1705,298 @@ async function loadInstruments() {
   } catch (e) {
     toast("Ошибка загрузки инструментов: " + e.message);
   }
+}
+
+// ---------- Накопительные счета и вклады ----------
+
+let savingsData = { accounts: [], summary: {} };
+let savingsEditingId = null;
+
+function resetSavingsForm() {
+  savingsEditingId = null;
+  const form = document.getElementById("savings-form");
+  if (!form) return;
+  document.getElementById("savings-name").value = "";
+  document.getElementById("savings-bank").value = "";
+  document.getElementById("savings-amount").value = "0";
+  document.getElementById("savings-opened").value = todayStr();
+  document.getElementById("savings-rate").value = "";
+  document.getElementById("savings-accrual").value = "daily";
+  document.getElementById("savings-payout").value = "monthly";
+  document.getElementById("savings-end").value = "";
+  document.getElementById("savings-capitalize").checked = true;
+  document.getElementById("savings-submit").textContent = "Добавить";
+  const cancel = document.getElementById("savings-cancel-edit");
+  if (cancel) cancel.hidden = true;
+}
+
+function fillSavingsForm(acc) {
+  savingsEditingId = Number(acc.id);
+  document.getElementById("savings-name").value = acc.name || "";
+  document.getElementById("savings-bank").value = acc.bank || "";
+  document.getElementById("savings-amount").value = acc.initial_amount ?? "0";
+  document.getElementById("savings-opened").value = acc.opened_at || todayStr();
+  document.getElementById("savings-rate").value = acc.rate ?? "";
+  document.getElementById("savings-accrual").value = acc.accrual || "daily";
+  document.getElementById("savings-payout").value = acc.payout || "monthly";
+  document.getElementById("savings-end").value = acc.end_date || "";
+  document.getElementById("savings-capitalize").checked = acc.capitalize !== false;
+  document.getElementById("savings-submit").textContent = "Сохранить";
+  const cancel = document.getElementById("savings-cancel-edit");
+  if (cancel) cancel.hidden = false;
+  document.getElementById("savings-form").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderSavings() {
+  const summaryEl = document.getElementById("savings-summary");
+  const listEl = document.getElementById("savings-list");
+  const s = savingsData.summary || {};
+  const accounts = savingsData.accounts || [];
+
+  if (summaryEl) {
+    if (accounts.length) {
+      summaryEl.innerHTML = `
+        <div class="card summary-hero">
+          <h3>Накопления и вклады</h3>
+          <div class="value">${fmtMoney(s.total_with_interest)}</div>
+          <div class="row"><span>На счетах</span><span>${fmtMoney(s.balance)}</span></div>
+          <div class="row"><span>Начислено (не выплачено)</span><span class="forecast">${fmtMoney(s.accrued_interest)}</span></div>
+          <div class="row"><span>Получено процентов</span><span class="positive">${fmtMoney(s.paid_interest)}</span></div>
+          <div class="row"><span>Прогноз процентов в месяц</span><span>${fmtMoney(s.monthly_income_estimate)}</span></div>
+        </div>
+      `;
+    } else {
+      summaryEl.innerHTML = `
+        <div class="card summary-hero">
+          <h3>Накопления и вклады</h3>
+          <div class="muted-small">Пока нет счетов. Добавьте вклад или накопительный счёт ниже — проценты будут считаться автоматически по дням.</div>
+        </div>
+      `;
+    }
+  }
+
+  if (!listEl) return;
+  if (!accounts.length) {
+    listEl.innerHTML = "";
+    return;
+  }
+
+  const ACCRUAL_LABELS = { daily: "каждый день (00:00)", monthly: "в конце месяца" };
+  const PAYOUT_LABELS = { daily: "каждый день", monthly: "в конце месяца", end: "в конце срока" };
+
+  listEl.innerHTML = accounts
+    .map((acc) => {
+      const ops = acc.operations || [];
+      const opsHtml = ops
+        .slice()
+        .reverse()
+        .map((op) => {
+          const isW = op.type === "withdrawal";
+          return `
+            <div class="row payout-row">
+              <span>${fmtDate(op.date)} · ${isW ? "Снятие" : "Пополнение"}</span>
+              <span class="${isW ? "negative" : "positive"}">${isW ? "−" : "+"}${fmtMoney(op.amount)}
+                <button type="button" class="link-btn" data-savings-op-del="${op.id}" title="Удалить операцию">✕</button>
+              </span>
+            </div>
+          `;
+        })
+        .join("");
+
+      return `
+        <div class="card savings-card">
+          <div class="savings-card-head">
+            <h3>${escapeHtml(acc.name)}${acc.bank ? ` · ${escapeHtml(acc.bank)}` : ""}</h3>
+            <div class="toolbar">
+              <button type="button" data-savings-edit="${acc.id}">Изменить</button>
+              <button type="button" data-savings-delete="${acc.id}" class="danger">Удалить</button>
+            </div>
+          </div>
+          <div class="confirm-box" data-savings-confirm="${acc.id}" hidden>
+            <div class="muted-small">Удалить «${escapeHtml(acc.name)}» и все его операции?</div>
+            <div class="toolbar" style="margin:8px 0 0">
+              <button type="button" data-savings-delete-confirm="${acc.id}" class="danger">Удалить навсегда</button>
+              <button type="button" data-savings-delete-cancel="${acc.id}">Отмена</button>
+            </div>
+          </div>
+          <div class="value">${fmtMoney(acc.total_with_interest)}</div>
+          <div class="muted-small savings-meta">
+            ${fmtPct(acc.rate)} годовых · начисление: ${ACCRUAL_LABELS[acc.accrual] || acc.accrual} ·
+            выплата: ${PAYOUT_LABELS[acc.payout] || acc.payout} · ${acc.capitalize ? "капитализация" : "без капитализации"} ·
+            открыт ${fmtDate(acc.opened_at)}${acc.end_date ? ` · до ${fmtDate(acc.end_date)}` : ""}
+          </div>
+          <div class="row"><span>На счёте</span><span>${fmtMoney(acc.balance)}</span></div>
+          <div class="row"><span>Начислено (не выплачено)</span><span class="forecast">${fmtMoney(acc.accrued_interest)}</span></div>
+          <div class="row"><span>Получено процентов</span><span class="positive">${fmtMoney(acc.paid_interest)}</span></div>
+          <div class="row"><span>Внесено / снято</span><span>${fmtMoney(acc.total_deposits)} / ${fmtMoney(acc.total_withdrawals)}</span></div>
+          <div class="toolbar savings-op-row">
+            <label>Дата
+              <input type="date" data-savings-op-date="${acc.id}" value="${todayStr()}" />
+            </label>
+            <label>Сумма, ₽
+              <input type="number" step="0.01" min="0" placeholder="0" data-savings-op-amount="${acc.id}" />
+            </label>
+            <button type="button" class="primary" data-savings-op="deposit" data-savings-id="${acc.id}">+ Пополнить</button>
+            <button type="button" data-savings-op="withdrawal" data-savings-id="${acc.id}">− Снять</button>
+          </div>
+          <details class="savings-ops" ${ops.length ? "" : "hidden"}>
+            <summary>Операции (${ops.length})</summary>
+            <div class="savings-ops-list">${opsHtml}</div>
+          </details>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function loadSavings() {
+  try {
+    const data = await api("/api/savings");
+    savingsData = data || { accounts: [], summary: {} };
+    renderSavings();
+  } catch (e) {
+    toast("Ошибка загрузки вкладов: " + e.message);
+  }
+}
+
+function initSavings() {
+  const opened = document.getElementById("savings-opened");
+  if (opened && !opened.value) opened.value = todayStr();
+
+  const form = document.getElementById("savings-form");
+  if (form) {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = document.getElementById("savings-name").value.trim();
+      const bank = document.getElementById("savings-bank").value.trim();
+      const amount = Number(document.getElementById("savings-amount").value);
+      const rate = Number(document.getElementById("savings-rate").value);
+      if (!name) return toast("Введите название счёта");
+      if (!Number.isFinite(amount) || amount < 0) return toast("Некорректная сумма");
+      if (!Number.isFinite(rate) || rate < 0) return toast("Некорректная ставка");
+      const body = {
+        name,
+        bank,
+        initial_amount: amount,
+        opened_at: document.getElementById("savings-opened").value || todayStr(),
+        rate,
+        accrual: document.getElementById("savings-accrual").value,
+        payout: document.getElementById("savings-payout").value,
+        end_date: document.getElementById("savings-end").value || null,
+        capitalize: document.getElementById("savings-capitalize").checked,
+      };
+      if (body.payout === "end" && !body.end_date) {
+        return toast("Для выплаты в конце срока укажите дату окончания");
+      }
+      try {
+        if (savingsEditingId) {
+          await api(`/api/savings/${savingsEditingId}`, {
+            method: "PATCH",
+            body: JSON.stringify(body),
+          });
+          toast("Счёт сохранён");
+        } else {
+          await api("/api/savings", { method: "POST", body: JSON.stringify(body) });
+          toast("Счёт добавлен");
+        }
+        resetSavingsForm();
+        await loadSavings();
+        await loadSummary();
+      } catch (err) {
+        toast("Ошибка: " + err.message);
+      }
+    });
+  }
+
+  const cancel = document.getElementById("savings-cancel-edit");
+  if (cancel) cancel.addEventListener("click", resetSavingsForm);
+
+  const list = document.getElementById("savings-list");
+  if (!list) return;
+  list.addEventListener("click", async (e) => {
+    const editBtn = e.target.closest("[data-savings-edit]");
+    if (editBtn) {
+      const acc = (savingsData.accounts || []).find(
+        (a) => Number(a.id) === Number(editBtn.dataset.savingsEdit)
+      );
+      if (acc) fillSavingsForm(acc);
+      return;
+    }
+
+    const delBtn = e.target.closest("[data-savings-delete]");
+    if (delBtn) {
+      const id = delBtn.dataset.savingsDelete;
+      const box = list.querySelector(`[data-savings-confirm="${id}"]`);
+      if (box) box.hidden = !box.hidden;
+      return;
+    }
+
+    const delCancel = e.target.closest("[data-savings-delete-cancel]");
+    if (delCancel) {
+      const box = list.querySelector(`[data-savings-confirm="${delCancel.dataset.savingsDeleteCancel}"]`);
+      if (box) box.hidden = true;
+      return;
+    }
+
+    const delConfirm = e.target.closest("[data-savings-delete-confirm]");
+    if (delConfirm) {
+      const id = Number(delConfirm.dataset.savingsDeleteConfirm);
+      delConfirm.disabled = true;
+      try {
+        await api(`/api/savings/${id}`, { method: "DELETE" });
+        toast("Счёт удалён");
+        if (Number(savingsEditingId) === id) resetSavingsForm();
+        await loadSavings();
+        await loadSummary();
+      } catch (err) {
+        delConfirm.disabled = false;
+        toast("Ошибка: " + err.message);
+      }
+      return;
+    }
+
+    const opBtn = e.target.closest("[data-savings-op]");
+    if (opBtn) {
+      const id = Number(opBtn.dataset.savingsId);
+      const type = opBtn.dataset.savingsOp === "withdrawal" ? "withdrawal" : "deposit";
+      const amountInput = list.querySelector(`[data-savings-op-amount="${id}"]`);
+      const dateInput = list.querySelector(`[data-savings-op-date="${id}"]`);
+      const amount = Number(amountInput ? amountInput.value : "");
+      if (!Number.isFinite(amount) || amount <= 0) {
+        toast("Введите сумму операции");
+        return;
+      }
+      try {
+        await api(`/api/savings/${id}/operations`, {
+          method: "POST",
+          body: JSON.stringify({
+            type,
+            amount,
+            date: (dateInput && dateInput.value) || todayStr(),
+          }),
+        });
+        if (amountInput) amountInput.value = "";
+        toast(type === "withdrawal" ? "Снятие добавлено" : "Пополнение добавлено");
+        await loadSavings();
+        await loadSummary();
+      } catch (err) {
+        toast("Ошибка: " + err.message);
+      }
+      return;
+    }
+
+    const opDel = e.target.closest("[data-savings-op-del]");
+    if (opDel) {
+      try {
+        await api(`/api/savings/operations/${opDel.dataset.savingsOpDel}`, { method: "DELETE" });
+        toast("Операция удалена");
+        await loadSavings();
+        await loadSummary();
+      } catch (err) {
+        toast("Ошибка: " + err.message);
+      }
+    }
+  });
 }
 
 // ---------- Календарь ----------
@@ -1442,7 +2120,8 @@ async function loadCalendar() {
     const tbody = document.getElementById("calendar-body");
     tbody.innerHTML = "";
     for (const it of data.items) {
-      const kindLabel = it.kind === "coupon" ? "Купон" : "Дивиденд";
+      const kindLabel =
+        it.kind === "coupon" ? "Купон" : it.kind === "savings" ? "Проценты" : "Дивиденд";
       const statusLabel = PAYOUT_STATUS_LABELS[it.status] || it.status;
       tbody.innerHTML += `
         <tr>
@@ -1606,6 +2285,8 @@ async function runCalculation() {
   const accountId = document.getElementById("calc-account").value;
   const rateRaw = document.getElementById("calc-rate").value;
   const pmtRaw = document.getElementById("calc-pmt").value;
+  const goalRaw = document.getElementById("calc-goal") ? document.getElementById("calc-goal").value : "";
+  const compareRaw = document.getElementById("calc-compare") ? document.getElementById("calc-compare").value : "";
   const years = Number(document.getElementById("calc-years").value);
 
   const body = {
@@ -1613,6 +2294,8 @@ async function runCalculation() {
     annual_rate_pct: rateRaw === "" ? null : Number(rateRaw),
     years,
     monthly_contribution: pmtRaw === "" ? null : Number(pmtRaw),
+    monthly_goal: goalRaw === "" ? null : Number(goalRaw),
+    compare_rate_pct: compareRaw === "" ? null : Number(compareRaw),
   };
 
   try {
@@ -1637,15 +2320,58 @@ async function runCalculation() {
     const sourceLabel = data.contribution_source === "auto_avg"
       ? ' <span class="muted-small">(авто)</span>'
       : "";
+    const rateLabel = data.rate_source === "manual"
+      ? ' <span class="muted-small">(вручную)</span>'
+      : ' <span class="muted-small">(Forward Yield)</span>';
+    const scheduleSource = data.compounding === "schedule"
+      ? `${data.payments_per_year} выплат/год, ${escapeHtml(data.payment_frequency_label || "")}`
+      : escapeHtml(data.payment_frequency_label || "ежемесячная капитализация");
+
+    let compareHtml = "";
+    if (data.deposit_comparison) {
+      const c = data.deposit_comparison;
+      compareHtml = `
+        <div class="row"><span>Вклад под ${fmtPct(c.rate_pct)}</span><span>${fmtMoney(c.future_value)}</span></div>
+        <div class="row"><span>Разница (портфель − вклад)</span><span class="${changeClass(c.difference)}">${fmtSignedMoney(c.difference)}</span></div>
+      `;
+    }
+
+    let goalHtml = "";
+    if (data.goal) {
+      const g = data.goal;
+      const progress = Math.max(0, Math.min(100, Number(g.progress_pct) || 0));
+      const yearsText = g.reachable
+        ? g.years === 0
+          ? "цель уже достигнута"
+          : `через ${g.years} г.`
+        : "за выбранный срок не достигается";
+      goalHtml = `
+        <div class="card goal-card" style="margin-bottom:12px">
+          <h3>Цель по пассивному доходу</h3>
+          <div class="value">${fmtMoney(g.monthly_goal)}<span class="muted-small"> / мес</span></div>
+          <div class="progress-bar"><span style="width:${progress.toFixed(1)}%"></span></div>
+          <div class="row"><span>Сейчас доход</span><span>${fmtMoney(g.current_monthly_income)} / мес · ${fmtPct(g.progress_pct)}</span></div>
+          <div class="row"><span>Нужен капитал</span><span>${g.required_capital === null ? "—" : fmtMoney(g.required_capital)}</span></div>
+          <div class="row"><span>По прогнозу</span><span class="${g.reachable ? "positive" : "forecast"}">${yearsText}</span></div>
+        </div>
+      `;
+    }
+
     el.innerHTML = `
       <div class="card" style="margin-bottom:12px">
         <h3>Результат</h3>
         <div class="value">${fmtMoney(data.future_value)}</div>
         <div class="row"><span>Стартовый капитал</span><span>${fmtMoney(data.start_value)}</span></div>
-        <div class="row"><span>Ставка</span><span>${fmtPct(data.annual_rate_pct)}</span></div>
+        <div class="row"><span>Ставка${rateLabel}</span><span>${fmtPct(data.annual_rate_pct)}</span></div>
         <div class="row"><span>Взнос/мес${sourceLabel}</span><span>${fmtMoney(data.monthly_contribution)}</span></div>
         <div class="row"><span>Взносы за период</span><span>${fmtMoney(data.total_contributions)}</span></div>
+        <div class="row"><span>Периодичность выплат</span><span>${scheduleSource}</span></div>
+        <div class="row"><span>В портфеле: объявлено / прогноз</span><span>${fmtMoney(data.income_declared)} / <span class="forecast">${fmtMoney(data.income_forecast)}</span></span></div>
+        <div class="row"><span>Эффективная ставка <span class="info-icon" title="С учётом реинвестирования выплат по реальному графику (сложный процент)">?</span></span><span class="positive">${fmtPct(data.effective_yield_pct)}</span></div>
+        ${compareHtml}
+        <div class="muted-small calc-note">Выплаты реинвестируются по реальному графику объявленных и прогнозных выплат портфеля — это сложный процент.</div>
       </div>
+      ${goalHtml}
       <div class="chart-block" id="calc-chart-block" hidden>
         <div class="chart-header">
           <h2>Рост капитала</h2>
@@ -1686,6 +2412,10 @@ async function loadSettings() {
 
     const mf = await api("/api/assumptions/money-fund");
     document.getElementById("mf-rate").value = mf.yield_rate;
+
+    const autoInput = document.getElementById("auto-sync-minutes");
+    if (autoInput) autoInput.value = String(autoSyncMinutes);
+    updateAutoSyncStatus();
 
     const accounts = await api("/api/accounts");
     const hidden = await api("/api/accounts/hidden").catch(() => []);
@@ -1845,6 +2575,22 @@ document.getElementById("mf-form").addEventListener("submit", async (e) => {
   }
 });
 
+document.getElementById("auto-sync-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = document.getElementById("auto-sync-minutes");
+  const raw = input.value.trim();
+  const minutes = Number(raw);
+  if (raw === "" || !Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
+    toast("Введите целое число минут от 0 до 1440");
+    return;
+  }
+  autoSyncMinutes = minutes;
+  saveAutoSyncMinutes();
+  scheduleAutoSync();
+  updateAutoSyncStatus();
+  toast(minutes > 0 ? `Автосинхронизация: каждые ${minutes} мин` : "Автосинхронизация выключена");
+});
+
 // ---------- Токен Т-Инвестиций ----------
 
 document.getElementById("token-form").addEventListener("submit", async (e) => {
@@ -1859,11 +2605,13 @@ document.getElementById("token-form").addEventListener("submit", async (e) => {
   input.value = "";
   toast("Токен сохранён");
   updateOnboarding();
+  scheduleAutoSync();
   loadSettings();
 });
 
 document.getElementById("token-clear").addEventListener("click", async () => {
   await clearToken();
+  stopAutoSyncTimer();
   toast("Токен удалён");
   updateOnboarding();
   loadSettings();
@@ -1899,12 +2647,85 @@ document.getElementById("backup-import").addEventListener("change", async (e) =>
     if (active) {
       const t = active.dataset.tab;
       if (t === "instruments") loadInstruments();
+      if (t === "savings") loadSavings();
       if (t === "calendar") loadCalendar();
       if (t === "settings") loadSettings();
     }
   } catch (err) {
     toast("Ошибка импорта: " + err.message, 6000);
   }
+});
+
+// ---------- Автосинхронизация ----------
+
+const AUTO_SYNC_KEY = "auto-sync-minutes";
+let autoSyncMinutes = loadAutoSyncMinutes();
+let autoSyncTimer = null;
+let syncInProgress = false;
+
+function loadAutoSyncMinutes() {
+  try {
+    const raw = localStorage.getItem(AUTO_SYNC_KEY);
+    // По умолчанию — каждые 15 минут, пока приложение открыто.
+    if (raw === null) return 15;
+    const n = Number(raw);
+    if (Number.isInteger(n) && n >= 0 && n <= 1440) return n;
+  } catch (e) {
+    // localStorage может быть недоступен.
+  }
+  return 15;
+}
+
+function saveAutoSyncMinutes() {
+  try {
+    localStorage.setItem(AUTO_SYNC_KEY, String(autoSyncMinutes));
+  } catch (e) {
+    // не критично
+  }
+}
+
+function stopAutoSyncTimer() {
+  if (autoSyncTimer) {
+    clearTimeout(autoSyncTimer);
+    autoSyncTimer = null;
+  }
+}
+
+function updateAutoSyncStatus() {
+  const el = document.getElementById("auto-sync-status");
+  if (!el) return;
+  el.textContent =
+    autoSyncMinutes > 0
+      ? `Включено: каждые ${autoSyncMinutes} мин, пока приложение открыто`
+      : "Выключено";
+}
+
+function scheduleAutoSync() {
+  stopAutoSyncTimer();
+  if (autoSyncMinutes <= 0 || document.hidden) return;
+  autoSyncTimer = setTimeout(async () => {
+    autoSyncTimer = null;
+    if (document.hidden || autoSyncMinutes <= 0) return;
+    try {
+      if (navigator.onLine !== false) {
+        const token = await getToken();
+        const onboarding = document.getElementById("onboarding");
+        const onboardingOpen = !!(onboarding && !onboarding.hidden);
+        if (token && !onboardingOpen && !syncInProgress) {
+          await runSync({ silent: true, light: true });
+        }
+      }
+    } catch (e) {
+      console.warn("auto-sync:", e);
+    } finally {
+      scheduleAutoSync();
+    }
+  }, autoSyncMinutes * 60 * 1000);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopAutoSyncTimer();
+  else scheduleAutoSync();
 });
 
 // ---------- Кнопка синхронизации ----------
@@ -1960,14 +2781,23 @@ async function refreshLastSync() {
   }
 }
 
-async function runSync() {
-  toast("Загрузка данных с Т-Инвестиций...", 60000);
+async function runSync({ silent = false, light = false } = {}) {
+  if (syncInProgress) return;
+  syncInProgress = true;
+  if (!silent) toast("Загрузка данных с Т-Инвестиций...", 60000);
   try {
-    const res = await api("/api/sync-all", { method: "POST" });
+    const res = await api("/api/sync-all", {
+      method: "POST",
+      body: JSON.stringify({ light }),
+    });
     const errors = Object.keys(res).filter((k) => k.endsWith("_error"));
     if (errors.length) {
-      toast("Частично: " + errors.map((k) => `${k}=${res[k]}`).join("; "), 6000);
-    } else {
+      toast(
+        (silent ? "Автосинхронизация: частично: " : "Частично: ") +
+          errors.map((k) => `${k}=${res[k]}`).join("; "),
+        6000
+      );
+    } else if (!silent) {
       toast("Данные обновлены");
     }
 
@@ -1984,16 +2814,21 @@ async function runSync() {
     if (activeTab) {
       const t = activeTab.dataset.tab;
       if (t === "instruments") loadInstruments();
+      if (t === "savings") loadSavings();
       if (t === "calendar") loadCalendar();
       if (t === "calculator") loadContributionHint();
       if (t === "settings") loadSettings();
     }
   } catch (e) {
-    toast("Ошибка синхронизации: " + e.message, 6000);
+    if (silent) toast("Автосинхронизация: " + e.message, 5000);
+    else toast("Ошибка синхронизации: " + e.message, 6000);
+  } finally {
+    syncInProgress = false;
+    scheduleAutoSync();
   }
 }
 
-document.getElementById("btn-refresh").addEventListener("click", runSync);
+document.getElementById("btn-refresh").addEventListener("click", () => runSync());
 
 // ---------- Онбординг первого запуска ----------
 
@@ -2019,6 +2854,7 @@ document.getElementById("onboarding-token-form").addEventListener("submit", asyn
   await setToken(value);
   input.value = "";
   await updateOnboarding();
+  scheduleAutoSync();
   await runSync();
 });
 
@@ -2027,6 +2863,8 @@ document.getElementById("onboarding-token-form").addEventListener("submit", asyn
 initInstrumentsSorting();
 initInstrumentDrilldown();
 initInstAccountChips();
+initInstTypeFilter();
+initSavings();
 
 const ready = isLocalMode() ? seedDefaults().catch(() => {}) : Promise.resolve();
 
@@ -2035,6 +2873,8 @@ ready.finally(() => {
   refreshLastSync();
   loadSummary();
   loadAccountsIntoSelects().then(() => loadChart());
+  updateAutoSyncStatus();
+  scheduleAutoSync();
 
   if (isLocalMode()) {
     // Если пользователь уже разрешил уведомления — перепланируем на старте
