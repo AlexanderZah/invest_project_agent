@@ -235,6 +235,7 @@ export const domrfDeposit = {
       target: "savings",
       // кроме операций по вкладу переводы другим людям/оплаты идут и в бюджет
       also_budget: true,
+      unknown_transfers_are_people: true,
       account: { number: null, label: null, owner: null, currency: "RUB", opened_at: null },
       period: { from: null, to: null },
       balances: { opening: null, closing: null, income_total: null, expense_total: null },

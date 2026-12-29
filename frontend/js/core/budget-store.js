@@ -3,10 +3,14 @@
 // списком категорий без циклических импортов.
 
 import * as db from "./db.js";
-import { DEFAULT_BUDGET_CATEGORIES } from "./budget.js";
+import { BUDGET_CATEGORIES_VERSION, DEFAULT_BUDGET_CATEGORIES } from "./budget.js";
 
 const BUDGET_SEED_KEY = "budget_categories_seeded";
+const BUDGET_VERSION_KEY = "budget_categories_version";
 const KIND_ORDER = { expense: 0, income: 1 };
+
+// Переименования предустановленных категорий между версиями набора.
+const CATEGORY_RENAMES = [{ from: "Жильё и ЖКХ", to: "ЖКХ", kind: "expense" }];
 
 function sortBudgetCategories(rows) {
   return [...rows].sort(
@@ -19,7 +23,9 @@ function sortBudgetCategories(rows) {
 
 /**
  * Категории бюджета. При первом открытии (в том числе после миграции БД)
- * один раз создаются предустановленные; дальше — только то, что есть в базе.
+ * один раз создаются предустановленные; при повышении версии набора
+ * (BUDGET_CATEGORIES_VERSION) в существующую базу добавляются недостающие
+ * предустановленные категории — свои и архивные не трогаем.
  */
 export async function listBudgetCategories() {
   const seeded = await db.getMeta(BUDGET_SEED_KEY, null);
@@ -34,7 +40,32 @@ export async function listBudgetCategories() {
     }));
     await db.putMany("budget_categories", initial);
     await db.setMeta(BUDGET_SEED_KEY, now);
+    await db.setMeta(BUDGET_VERSION_KEY, BUDGET_CATEGORIES_VERSION);
     rows = await db.getAll("budget_categories");
+  } else if (seeded) {
+    const version = Number(await db.getMeta(BUDGET_VERSION_KEY, 1)) || 1;
+    if (version < BUDGET_CATEGORIES_VERSION) {
+      const now = new Date().toISOString();
+      const renamed = rows.map((r) => ({ ...r }));
+      for (const r of renamed) {
+        const ren = CATEGORY_RENAMES.find(
+          (x) => x.kind === r.kind && r.name === x.from
+        );
+        if (ren) r.name = ren.to;
+      }
+      const known = new Set(renamed.map((r) => `${r.kind}:${r.name}`));
+      let maxOrder = renamed.reduce((m, r) => Math.max(m, Number(r.sort_order) || 0), 0);
+      const missing = DEFAULT_BUDGET_CATEGORIES.filter(
+        (c) => !known.has(`${c.kind}:${c.name}`)
+      ).map((c) => ({ ...c, sort_order: ++maxOrder, archived: false, created_at: now }));
+      const changed = renamed.filter(
+        (r, i) => r.name !== rows[i].name
+      );
+      if (missing.length) await db.putMany("budget_categories", missing);
+      if (changed.length) await db.putMany("budget_categories", changed);
+      await db.setMeta(BUDGET_VERSION_KEY, BUDGET_CATEGORIES_VERSION);
+      rows = await db.getAll("budget_categories");
+    }
   }
   return sortBudgetCategories(rows).map((c) => ({
     id: Number(c.id),

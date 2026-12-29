@@ -490,7 +490,8 @@ async function updateBudgetTransaction(id, body) {
     Number(merged.category_id) !== Number(existing.category_id) || merged.type !== existing.type;
   if (cat.archived && changed) throw new Error("422: категория в архиве");
 
-  const row = { ...existing, ...merged };
+  // Пользователь отредактировал операцию — автосверка импорта её больше не трогает.
+  const row = { ...existing, ...merged, auto_rule: null };
   await db.put("budget_transactions", row);
   await db.setMeta("budget_updated", new Date().toISOString());
   return decorateBudgetTransaction(row, categoriesById);
@@ -691,6 +692,7 @@ export async function importBackup(backup) {
     "budget_categories",
     "budget_transactions",
     "budget_limits",
+    "statement_ops",
   ]) {
     if (Array.isArray(data[t])) {
       await db.clearStore(t);

@@ -11,7 +11,8 @@ import { todayStr, addDays } from "./dates.js";
 
 const q2 = (v) => {
   const n = Number(v);
-  return Number.isFinite(n) ? n.toFixed(2) : "0.00";
+  if (!Number.isFinite(n)) return "0.00";
+  return (Math.abs(n) < 0.005 ? 0 : n).toFixed(2);
 };
 
 function isLastDayOfMonth(day) {

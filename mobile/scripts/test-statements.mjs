@@ -303,11 +303,148 @@ const ozonPages = () =>
     it(50, 90, "Исходящий остаток: 2 500.00 ₽")
   );
 
+// ДОМ.РФ: выписка по закрытому лицевому счёту (другой формат: дебет/кредит, контрагент)
+const domrfClosedPages = () =>
+  pagesOf(
+    it(52, 535, 'АО "Банк ДОМ.РФ"'),
+    it(52, 528, "Лицевой счёт 40817810000690032629   Открыт: 01.04.2026  Закрыт: 05.06.2026"),
+    it(52, 520, "Тестовый Пользователь"),
+    it(52, 513, "Валюта: RUR"),
+    it(52, 498, "Период: с 01.01.2026 по 29.12.2026"),
+    it(52, 491, "Входящий остаток на 01.01.2026 в валюте счёта: 0.00 П"),
+    it(148, 476, "Реквизиты Банка плательщика/получателя"),
+    it(531, 476, "Оборот по"),
+    it(575, 476, "Оборот по"),
+    it(62, 472, "Дата"),
+    it(672, 472, "Назначение платежа"),
+    it(535, 469, "дебету"),
+    it(578, 469, "кредиту"),
+    // 01.04 +10 000: переоткрытие счёта — перевод между своими счетами
+    it(55, 461.6, "01.04.2026"),
+    it(86, 461.6, "70001"),
+    it(146, 461.6, "044525266"),
+    it(178, 461.6, 'АО "Банк ДОМ.РФ"'),
+    it(269, 461.6, "Тестовый Пользователь"),
+    it(447, 461.6, "40817810900690022629"),
+    it(586, 461.6, "10 000,00"),
+    it(611, 461.6, "Осуществление операции перевода"),
+    // 02.04 +5 000: «Перевод по СБП» без контрагента
+    it(55, 454.2, "02.04.2026"),
+    it(86, 454.2, "70002"),
+    it(146, 454.2, "044525266"),
+    it(178, 454.2, 'АО "Банк ДОМ.РФ"'),
+    it(269, 454.2, "Пост. переводы СБП в сумме от 2000.01 до 5000"),
+    it(447, 454.2, "30233810000000441096"),
+    it(586, 454.2, "5 000,00"),
+    it(611, 454.2, "Перевод по СБП"),
+    // 03.04 −3 000: «Перевод через СБП» без контрагента
+    it(55, 446.7, "03.04.2026"),
+    it(86, 446.7, "70003"),
+    it(146, 446.7, "044525266"),
+    it(178, 446.7, 'АО "Банк ДОМ.РФ"'),
+    it(269, 446.7, "Отпр. переводы СБП в сумме от 2000.01 до 5000"),
+    it(447, 446.7, "30232810600000431096"),
+    it(545, 446.7, "3 000,00"),
+    it(611, 446.7, "Перевод через СБП"),
+    // 15.04 −432,10: ЖКХ (ООО «Расчетный центр», без слова ЖКУ в назначении)
+    it(55, 439.3, "15.04.2026"),
+    it(86, 439.3, "70004"),
+    it(146, 439.3, "044525266"),
+    it(178, 439.3, 'АО "Банк ДОМ.РФ"'),
+    it(269, 439.3, 'ООО "Расчетный центр"'),
+    it(412, 439.3, "5258120982"),
+    it(447, 439.3, "40702810242000012361"),
+    it(545, 439.3, "432,10"),
+    it(611, 439.3, "<ЛСИ052013169053;ПРД04.2026>"),
+    // 30.04 +100,50: проценты по накопительному счёту (назначение переносится)
+    it(55, 431.8, "30.04.2026"),
+    it(86, 431.8, "70005"),
+    it(146, 431.8, "044525266"),
+    it(178, 431.8, 'АО "Банк ДОМ.РФ"'),
+    it(269, 431.8, "Тестовый Пользователь"),
+    it(447, 431.8, "47411810700690032629"),
+    it(588, 431.8, "100,50"),
+    it(611, 431.8, "Уплата процентов по Накопительному счёту 69450RUR0032629 за"),
+    it(611, 428.8, "период с 01.04.2026 по 30.04.2026."),
+    // итоги (вне таблицы операций)
+    it(52, 410, "Итого по  оборотам  3 432,10 15 100,50"),
+    it(52, 400, "Исходящий остаток на 29/12/2026 11 668,40 П")
+  );
+
+// СберБанк: выписка по счёту «Сберегательный счет» (вклад)
+const sberSavingsPages = () =>
+  pagesOf(
+    it(45, 761, "www.sberbank.ru", 8),
+    it(45, 750, "Выписка по счёту «Сберегательный счет»1", 16),
+    it(45, 738, "За период 01.01.2026 — 31.01.2026", 9),
+    it(45, 720, "Владелец счёта", 8),
+    it(45, 710, "Тестовый Пользователь", 8),
+    it(45, 700, "Номер счёта  40817 810 0 4200 4246257", 8),
+    it(45, 690, "Тип счёта  Сберегательный счет", 8),
+    it(45, 680, "Валюта  Российский рубль", 8),
+    it(45, 670, "Остаток на 01.01.2026  100,00", 8),
+    it(45, 660, "Пополнение  10 001,00", 8),
+    it(45, 650, "Списание  10 001,00", 8),
+    it(45, 640, "Остаток на 31.01.2026  100,00", 8),
+    it(45, 630, "Дата открытия счёта  08.02.2020", 8),
+    it(45, 600, "ДАТА  НАИМЕНОВАНИЕ ОПЕРАЦИИ  ДОПОЛНИТЕЛЬНАЯ ИНФОРМАЦИЯ  СУММА  ОСТАТОК", 8),
+    it(45, 560, "10.01.2026  Зачисление  02, № 885449951462-202  +10 000,00  10 100,00", 8),
+    it(45, 552, "к/с 40817 810 0 4200 4246257", 8),
+    it(45, 540, "15.01.2026  Списание  03, № 885449951462-203  -9 000,00  1 100,00", 8),
+    it(45, 532, "к/с 45507 810 0 4200 1111111", 8),
+    it(45, 520, "20.01.2026  Капитализация вклада  08, № 885449951462-204  +1,00  1 101,00", 8),
+    it(45, 512, "к/с 47411 810 7 4200 4246257", 8),
+    it(45, 500, "31.01.2026  Списание  03, № 885449951462-205  -1 001,00  100,00", 8),
+    it(45, 492, "к/с 40817 810 0 4200 4246257  Получатель: ТЕСТОВЫЙ", 8),
+    it(45, 484, "ПОЛЬЗОВАТЕЛЬ", 8),
+    it(45, 476, "Лицевой счёт: 40817810142003793339", 8)
+  );
+
+// Т-Банк: «Справка о движении средств» (отличается от выписки по договору)
+const tbankReferencePages = () =>
+  pagesOf(
+    it(314, 804, "АКЦИОНЕРНОЕ ОБЩЕСТВО «ТБАНК»", 8.5),
+    it(56, 738, "Справка о движении средств", 20),
+    it(56, 693, "Тестовый Пользователь", 9),
+    it(56, 623, "Дата заключения договора:  09.10.2020", 9),
+    it(56, 605, "Номер договора:  5297879578", 9),
+    it(56, 587, "Номер лицевого счета:  40817810800026697892", 9),
+    it(56, 563, "Движение средств за период с 01.01.2026 по 31.01.2026", 14),
+    it(56, 539, "Дата и время", 9),
+    it(199, 539, "Сумма в валюте", 9),
+    it(389, 539, "Описание", 9),
+    it(56, 512, "10.01.2026", 9),
+    it(199, 512, "+5 000.00 ₽", 9),
+    it(389, 512, "Пополнение. Система", 9),
+    it(499, 512, "8765", 9),
+    it(56, 501, "12:00", 9),
+    it(389, 501, "быстрых платежей", 9),
+    it(56, 477, "12.01.2026", 9),
+    it(199, 477, "-500.00 ₽", 9),
+    it(389, 477, "Оплата в PYATEROCHKA 1", 9),
+    it(499, 477, "9403", 9),
+    it(56, 466, "09:30", 9),
+    it(56, 442, "20.01.2026", 9),
+    it(199, 442, "+25.00 ₽", 9),
+    it(389, 442, "Кэшбэк за обычные покупки", 9),
+    it(499, 442, "8765", 9),
+    it(56, 431, "10:00", 9),
+    it(56, 100, "АО «ТБанк» универсальная лицензия Банка России № 2673", 8)
+  );
+
 // ---------- Разбор форматов ----------
 
 assert.deepEqual(
   listStatementFormats().map((f) => f.id),
-  ["domrf_deposit", "sber_account", "tbank_account", "ozon_account"]
+  [
+    "domrf_deposit",
+    "domrf_closed",
+    "sber_account",
+    "sber_savings",
+    "tbank_account",
+    "tbank_reference",
+    "ozon_account",
+  ]
 );
 await assert.rejects(async () => parseStatement(pagesOf(it(10, 10, "Просто текст"))), /не распознан/);
 
@@ -418,7 +555,7 @@ await assert.rejects(async () => parseStatement(pagesOf(it(10, 10, "Просто
   assert.equal(classifyOperation(gro, ctx), "groceries");
   assert.equal(classifyOperation(tr, ctx), "transfer");
   assert.equal(classifyOperation(med, ctx), "health");
-  assert.equal(classifyOperation(cb, ctx), "other_income");
+  assert.equal(classifyOperation(cb, ctx), "cashback", "кэшбэк — отдельная категория дохода");
 }
 
 {
@@ -452,7 +589,7 @@ await assert.rejects(async () => parseStatement(pagesOf(it(10, 10, "Просто
   assert.equal(st.warnings.length, 0);
   const ctx = { owner: st.account.owner };
   assert.equal(classifyOperation(tr, ctx), "own_transfer", "перевод самому себе");
-  assert.equal(classifyOperation(pay, ctx), "other_expense");
+  assert.equal(classifyOperation(pay, ctx), "marketplace", "покупка на платформе Ozon — маркетплейсы");
 }
 
 {
@@ -463,8 +600,8 @@ await assert.rejects(async () => parseStatement(pagesOf(it(10, 10, "Просто
   const sberOut = { bank_category: "Перевод с карты" };
   assert.equal(
     cls("in", "Перевод от Е. Анастасия Александровна. Операция по счету ****3339", sberCard),
-    "transfer_other",
-    "перевод от другого человека → доход"
+    "transfer_nastya",
+    "перевод от Насти → отдельная категория дохода"
   );
   assert.equal(
     cls("out", "Перевод для Л. Никита Сергеевич. Операция по счету ****3339", sberOut),
@@ -501,17 +638,25 @@ await assert.rejects(async () => parseStatement(pagesOf(it(10, 10, "Просто
   );
   assert.equal(
     cls("in", "Перевод A1B2 через СБП. Отправитель: Анастасия Александровна Е. Без НДС."),
-    "transfer_other",
-    "Ozon: отправитель — другой человек"
+    "transfer_nastya",
+    "Ozon: отправитель — Настя"
   );
   assert.equal(cls("in", "Пополнение. Система быстрых платежей"), "transfer");
-  assert.equal(cls("out", "Осуществление операции перевода"), "transfer");
+  assert.equal(
+    cls("out", "Осуществление операции перевода"),
+    "own_transfer",
+    "перевод между своими счетами при переоткрытии вклада"
+  );
   assert.equal(
     cls("out", "Перевод по СБП", { sender: "Александр Алексеевич З.", recipient: "Александр Алексеевич З." }),
     "own_transfer"
   );
   assert.equal(
     cls("out", "Перевод по СБП", { sender: "Александр Алексеевич З.", recipient: "Анастасия Александровна Е." }),
+    "transfer_nastya"
+  );
+  assert.equal(
+    cls("out", "Перевод по СБП", { sender: "Александр Алексеевич З.", recipient: "Пётр Петрович П." }),
     "transfer_other"
   );
   assert.equal(
@@ -528,9 +673,311 @@ await assert.rejects(async () => parseStatement(pagesOf(it(10, 10, "Просто
     "other_expense",
     "оплата через СБП торговой точке — расход"
   );
+  // Новые категории и правила
+  assert.equal(cls("out", "Оплата в YANDEX*4121*FASTEN g. Moskva RUS"), "taxi", "Яндекс Такси");
+  assert.equal(cls("out", "Оплата товаров по карте 5695 сумма 481.00 в YANDEX*4121*GO MOSCOW RU"), "taxi");
+  assert.equal(cls("out", "ТНС ЭНЕРГО_SBP RUS. Операция по карте ****8424"), "housing", "ЖКХ");
+  assert.equal(
+    cls("out", "<ЛСИ522042072661;ПРД04.2026> · Публичное акционерное общество \"ТНС энерго Нижний Новгород\""),
+    "housing"
+  );
+  assert.equal(cls("out", "Оплата ЖКУ, <ЛСИ956170114;ПРД04.2026> · ООО \"Гамма\""), "housing");
+  assert.equal(
+    cls("out", "BRANCH KARTA-CREDIT RUS. Операция по счету ****3339"),
+    "credit",
+    "платёж по кредиту"
+  );
+  assert.equal(cls("out", "Списание · к/с 45507 810 0 4200 1111111", { corr_account: "4550781004200111111" }), "credit");
+  assert.equal(
+    cls("out", "Списание · к/с 40817 810 0 4200 4246257", { corr_account: "40817810042004246257" }),
+    "other_expense",
+    "без номера своего счёта в контексте — не свой перевод"
+  );
+  assert.equal(
+    classifyOperation(
+      { direction: "out", note: "Списание · к/с 40817 810 0 4200 4246257", corr_account: "40817810042004246257" },
+      { owner: "Захаров Александр Алексеевич", account_number: "40817810042004246257" }
+    ),
+    "own_transfer",
+    "к/с совпадает с номером счёта — свой перевод"
+  );
+  assert.equal(
+    cls("in", "Уплата процентов по Накопительному счёту 69450RUR0032629 за период с 01.04.2026 по 30.04.2026."),
+    "interest",
+    "проценты по вкладу"
+  );
+  assert.equal(cls("in", "Капитализация вклада · к/с 47411 810 7 4200 4246257"), "interest");
+  assert.equal(cls("in", "Кэшбэк за обычные покупки"), "cashback");
+  assert.equal(cls("in", "Возврат НДФЛ. Операция по счету ****3339"), "refund");
+  assert.equal(
+    cls("out", "Оплата товаров/услуг на Платформе Ozon, заказ № 123. Без НДС."),
+    "marketplace"
+  );
+  assert.equal(cls("out", "Премиальное обслуживание. Операция по счету ****3339"), "other_expense");
+  assert.equal(
+    cls("out", "Перевод в Wildberries Bank. Операция по счету ****3339"),
+    "transfer",
+    "перевод в банк — не покупка в маркетплейсе"
+  );
+  assert.equal(
+    cls("in", "Пополнение. Система быстрых платежей Е.С. Шадрина"),
+    "transfer_other",
+    "Т-Банк: в описании СБП-пополнения указан другой человек"
+  );
+  assert.equal(cls("out", "Оплата в BRISTOL #N.NOVGOROD RUS"), "groceries");
+  assert.equal(cls("out", "Оплата в PROSTO TBK N.NOVGOROD RUS"), "groceries");
+  assert.equal(cls("out", "Оплата в Vkusnoitochka_1 N.NOVGOROD RUS"), "cafe");
+  assert.equal(cls("out", "Оплата в EVO_SUSHI OT VANYUSHI N.NOVGOROD RUS"), "cafe");
+}
+
+// ---------- Новые форматы: закрытый счёт ДОМ.РФ, сберсчёт Сбера, справка Т-Банка ----------
+{
+  const pages = domrfClosedPages();
+  assert.equal(detectStatementFormat(pages).id, "domrf_closed");
+  const st = parseStatement(pages);
+  assert.equal(st.target, "savings");
+  assert.equal(st.unknown_transfers_are_people, true, "СБП без контрагента — другому человеку, если нет пары");
+  assert.equal(st.account.number, "40817810000690032629");
+  assert.equal(st.account.opened_at, "2026-04-01");
+  assert.equal(st.account.closed_at, "2026-06-05");
+  assert.equal(st.account.owner, "Тестовый Пользователь");
+  assert.equal(st.balances.opening, 0);
+  assert.equal(st.balances.closing, 11668.4);
+  assert.equal(st.balances.income_total, 15100.5);
+  assert.equal(st.balances.expense_total, 3432.1);
+  assert.equal(st.operations.length, 5);
+  const [own, inСбп, outСбп, jkh, interest] = st.operations;
+  assert.equal(own.direction, "in");
+  assert.equal(own.amount, 10000);
+  assert.equal(own.external_id, "domrf_c:70001");
+  assert.equal(own.note, "Осуществление операции перевода · Тестовый Пользователь");
+  assert.equal(inСбп.date, "2026-04-02");
+  assert.equal(inСбп.direction, "in");
+  assert.equal(inСбп.amount, 5000);
+  assert.equal(inСбп.note, "Перевод по СБП");
+  assert.equal(outСбп.direction, "out");
+  assert.equal(outСбп.amount, 3000);
+  assert.equal(outСбп.note, "Перевод через СБП");
+  assert.equal(jkh.direction, "out");
+  assert.equal(jkh.amount, 432.1);
+  assert.ok(jkh.note.includes("Расчетный центр"));
+  assert.equal(interest.amount, 100.5);
+  assert.ok(interest.note.startsWith("Уплата процентов по Накопительному счёту"));
+  assert.ok(interest.note.includes("период с 01.04.2026 по 30.04.2026"), "перенос назначения склеен");
+  const ctx = { owner: st.account.owner };
+  assert.equal(classifyOperation(own, ctx), "own_transfer");
+  assert.equal(classifyOperation(inСбп, ctx), "transfer");
+  assert.equal(classifyOperation(outСбп, ctx), "transfer");
+  assert.equal(classifyOperation(jkh, ctx), "housing", "ООО «Расчетный центр» → ЖКХ");
+  assert.equal(classifyOperation(interest, ctx), "interest");
+  assert.deepEqual(st.warnings, []);
+}
+
+{
+  const pages = sberSavingsPages();
+  assert.equal(detectStatementFormat(pages).id, "sber_savings");
+  const st = parseStatement(pages);
+  assert.equal(st.target, "savings");
+  assert.equal(st.also_budget, true);
+  assert.equal(st.account.number, "40817810042004246257");
+  assert.equal(st.account.label, "Сберегательный счет");
+  assert.equal(st.account.owner, "Тестовый Пользователь");
+  assert.equal(st.account.opened_at, "2020-02-08");
+  assert.equal(st.account.currency, "RUB");
+  assert.equal(st.period.from, "2026-01-01");
+  assert.equal(st.period.to, "2026-01-31");
+  assert.equal(st.balances.opening, 100);
+  assert.equal(st.balances.closing, 100);
+  assert.equal(st.balances.income_total, 10001);
+  assert.equal(st.balances.expense_total, 10001);
+  assert.equal(st.operations.length, 4);
+  const [dep, credit, cap, toCard] = st.operations;
+  assert.equal(dep.op_type, "Зачисление");
+  assert.equal(dep.direction, "in");
+  assert.equal(dep.amount, 10000);
+  assert.equal(dep.corr_account, "40817810042004246257");
+  assert.equal(dep.balance_after, 10100);
+  assert.equal(credit.op_type, "Списание");
+  assert.equal(credit.amount, 9000);
+  assert.equal(credit.corr_account, "45507810042001111111");
+  assert.equal(cap.op_type, "Капитализация вклада");
+  assert.equal(cap.amount, 1);
+  assert.equal(cap.direction, "in");
+  assert.equal(toCard.amount, 1001);
+  assert.equal(toCard.corr_account, "40817810042004246257");
+  assert.equal(toCard.recipient, "ТЕСТОВЫЙ ПОЛЬЗОВАТЕЛЬ", "ФИО получателя склеено из переносов");
+  assert.equal(toCard.recipient_account, "40817810142003793339");
+  assert.deepEqual(st.warnings, []);
+  const ctx = { owner: st.account.owner, account_number: st.account.number };
+  assert.equal(classifyOperation(dep, ctx), "own_transfer", "зачисление со своей карты");
+  assert.equal(classifyOperation(credit, ctx), "credit", "списание на кредитный счёт 45507");
+  assert.equal(classifyOperation(cap, ctx), "interest", "капитализация — проценты");
+  assert.equal(classifyOperation(toCard, ctx), "own_transfer", "перевод на свою карту");
+  assert.ok(dep.external_id.startsWith("sber:"));
+}
+
+{
+  const pages = tbankReferencePages();
+  assert.equal(detectStatementFormat(pages).id, "tbank_reference");
+  const st = parseStatement(pages);
+  assert.equal(st.target, "budget");
+  assert.equal(st.account.number, "5297879578");
+  assert.equal(st.account.owner, "Тестовый Пользователь");
+  assert.equal(st.account.opened_at, "2020-10-09");
+  assert.equal(st.period.from, "2026-01-01");
+  assert.equal(st.period.to, "2026-01-31");
+  assert.equal(st.operations.length, 3);
+  const [pop, shop, cb] = st.operations;
+  assert.equal(pop.date, "2026-01-10");
+  assert.equal(pop.time, "12:00");
+  assert.equal(pop.direction, "in");
+  assert.equal(pop.amount, 5000);
+  assert.equal(pop.note, "Пополнение. Система быстрых платежей");
+  assert.equal(shop.date, "2026-01-12");
+  assert.equal(shop.time, "09:30");
+  assert.equal(shop.direction, "out");
+  assert.equal(shop.amount, 500);
+  assert.equal(shop.note, "Оплата в PYATEROCHKA 1");
+  assert.equal(cb.direction, "in");
+  assert.equal(cb.amount, 25);
+  assert.ok(pop.external_id.startsWith("tbank:"));
+  assert.deepEqual(st.warnings, []);
+  const ctx = { owner: st.account.owner };
+  assert.equal(classifyOperation(pop, ctx), "transfer");
+  assert.equal(classifyOperation(shop, ctx), "groceries");
+  assert.equal(classifyOperation(cb, ctx), "cashback");
+}
+
+{
+  // Сверка переводов без контрагента: та же сумма, противоположное направление,
+  // дата ±1 день, другой банк → перевод между своими счетами.
+  const { resolveTransferRules } = await import("../../frontend/js/core/statements/transfer-match.js");
+  const domrf = (over = {}) => ({
+    source: "domrf",
+    date: "2026-04-05",
+    direction: "out",
+    amount: 3000,
+    base_rule: "transfer",
+    people_default: true,
+    ...over,
+  });
+  const sber = (over = {}) => ({
+    source: "sber",
+    date: "2026-04-05",
+    direction: "in",
+    amount: 3000,
+    base_rule: "own_transfer",
+    ...over,
+  });
+  assert.deepEqual(resolveTransferRules([domrf(), sber()]), ["own_transfer", "own_transfer"]);
+  assert.equal(
+    resolveTransferRules([domrf({ date: "2026-04-05" }), sber({ date: "2026-04-06" })])[0],
+    "own_transfer",
+    "дата ±1 день"
+  );
+  assert.equal(resolveTransferRules([domrf(), sber({ amount: 3001 })])[0], "transfer_other");
+  assert.equal(resolveTransferRules([domrf(), sber({ direction: "out" })])[0], "transfer_other");
+  assert.equal(resolveTransferRules([domrf(), sber({ source: "domrf" })])[0], "transfer_other");
+  assert.equal(resolveTransferRules([domrf()])[0], "transfer_other", "ДОМ.РФ без пары → человеку");
+  assert.equal(resolveTransferRules([domrf({ people_default: false })])[0], "transfer");
+  assert.deepEqual(
+    resolveTransferRules([
+      domrf({ people_default: false }),
+      { source: "tbank", date: "2026-04-05", direction: "in", amount: 3000, base_rule: "transfer" },
+    ]),
+    ["own_transfer", "own_transfer"],
+    "пара из двух «неизвестных» в разных банках"
+  );
+  const multi = resolveTransferRules([
+    domrf(),
+    domrf(),
+    sber(),
+  ]);
+  assert.equal(multi.filter((x) => x === "own_transfer").length, 2, "одна исходящая + встречная");
+  assert.equal(multi.filter((x) => x === "transfer_other").length, 1, "вторая исходящая — человеку");
+  assert.equal(
+    resolveTransferRules([domrf({ people_default: false }), sber({ base_rule: "transfer_other" })])[0],
+    "transfer",
+    "перевод другому человеку в сверке не участвует"
+  );
 }
 
 console.log("[test-statements] парсеры форматов — OK");
+
+// ---------- Миграция предустановленных категорий бюджета ----------
+
+// База прошлой версии: 18 старых предустановленных категорий + своя.
+// При первом обращении к бюджету добавляются новые категории, а «Жильё и ЖКХ»
+// переименовывается в «ЖКХ»; свои и архивные категории не трогаем.
+{
+  const dbx = await import("../../frontend/js/core/db.js");
+  const now = new Date().toISOString();
+  const old = [
+    ["expense", "Продукты", "🛒"],
+    ["expense", "Кафе и рестораны", "🍽️"],
+    ["expense", "Транспорт", "🚌"],
+    ["expense", "Жильё и ЖКХ", "🏠"],
+    ["expense", "Связь и интернет", "📶"],
+    ["expense", "Здоровье", "💊"],
+    ["expense", "Одежда", "👕"],
+    ["expense", "Развлечения", "🎬"],
+    ["expense", "Подарки", "🎁"],
+    ["expense", "Путешествия", "✈️"],
+    ["expense", "Образование", "🎓"],
+    ["expense", "Другое", "📦"],
+    ["income", "Зарплата", "💼"],
+    ["income", "Подработка", "🛠️"],
+    ["income", "Инвестиции", "📈"],
+    ["income", "Подарки", "🎁"],
+    ["income", "Возврат", "💸"],
+    ["income", "Другое", "📦"],
+  ];
+  await dbx.putMany(
+    "budget_categories",
+    old.map(([kind, name, icon], i) => ({
+      kind,
+      name,
+      icon,
+      color: "#64748b",
+      group: "",
+      sort_order: i + 1,
+      archived: false,
+      created_at: now,
+    }))
+  );
+  await dbx.put("budget_categories", {
+    kind: "expense",
+    name: "Моя категория",
+    icon: "⭐",
+    color: "#ffffff",
+    group: "",
+    sort_order: 99,
+    archived: false,
+    created_at: now,
+  });
+  await dbx.setMeta("budget_categories_seeded", now);
+  const migrated = await req("/api/budget?month=2026-01");
+  const names = migrated.categories.map((c) => `${c.kind}:${c.name}`);
+  assert.ok(names.includes("expense:ЖКХ"), "«Жильё и ЖКХ» переименована в «ЖКХ»");
+  assert.ok(!names.includes("expense:Жильё и ЖКХ"));
+  for (const want of [
+    "expense:Такси",
+    "expense:Маркетплейсы",
+    "expense:Платёж по кредиту",
+    "expense:Переводы людям",
+    "expense:Перевод Насте",
+    "income:Проценты по вкладам",
+    "income:Кэшбэк",
+    "income:Переводы от людей",
+    "income:Перевод от Насти",
+  ]) {
+    assert.ok(names.includes(want), "добавлена категория " + want);
+  }
+  assert.ok(names.includes("expense:Моя категория"), "свои категории не тронуты");
+  assert.equal(migrated.categories.length, 28, "18 старых + 9 новых + своя");
+  const again = await req("/api/budget?month=2026-01");
+  assert.equal(again.categories.length, 28, "повторно категории не дублируются");
+}
 
 // ---------- Импорт выписки по вкладу (ДОМ.РФ) ----------
 
@@ -577,9 +1024,9 @@ const domIncomeCat = domPreview.budget.categories.find(
 const domExpenseCat = domPreview.budget.categories.find(
   (c) => c.id === domGroups["transfer_other:out"].category_id
 );
-assert.equal(domIncomeCat.name, "Другое");
+assert.equal(domIncomeCat.name, "Переводы от людей");
 assert.equal(domIncomeCat.kind, "income", "перевод от человека → доход");
-assert.equal(domExpenseCat.name, "Другое");
+assert.equal(domExpenseCat.name, "Переводы людям");
 assert.equal(domExpenseCat.kind, "expense", "перевод человеку → расход");
 assert.equal(
   domPreview.operations.find((o) => o.amount === 2000).fresh,
@@ -598,7 +1045,9 @@ assert.equal(janAfterDom.transactions.length, 2, "в бюджете перево
 assert.equal(janAfterDom.summary.income, "2000.00");
 assert.equal(janAfterDom.summary.expense, "2500.00");
 assert.ok(
-  janAfterDom.transactions.some((t) => t.type === "income" && t.category_name === "Другое" && t.source === "domrf"),
+  janAfterDom.transactions.some(
+    (t) => t.type === "income" && t.category_name === "Переводы от людей" && t.source === "domrf"
+  ),
   "доход от другого человека"
 );
 const accAfter = (await req("/api/savings")).accounts[0];
@@ -780,4 +1229,296 @@ const janRestored = await req("/api/budget?month=2026-01");
 assert.equal(janRestored.transactions.length, 4);
 assert.ok(janRestored.transactions.some((t) => t.source === "sber" && t.time));
 
-console.log("[test-statements] OK: PDF-экстрактор, 4 формата выписок, импорт, дедупликация, отмена");
+// ---------- Новые форматы: импорт в «Вклады» и «Бюджет» ---------- 
+{
+  const st = parseStatement(domrfClosedPages());
+  const preview = await req("/api/statements/preview", {
+    method: "POST",
+    body: JSON.stringify({ statement: st }),
+  });
+  assert.equal(preview.target, "savings");
+  assert.equal(preview.account_id, null, "номер нового счёта не совпал — не подмешиваем в чужой");
+  assert.deepEqual(preview.transfer_matching, { own: 0, people: 2, unknown: 0 }, "без других выписок пары нет");
+  const grp = Object.fromEntries(preview.budget.groups.map((g) => [g.key, g]));
+  assert.equal(grp["own_transfer:in"].category_id, 0, "переоткрытие счёта — свой перевод");
+  assert.ok(grp["transfer_other:in"].category_id, "перевод по СБП → доход от людей");
+  assert.ok(grp["transfer_other:out"].category_id, "перевод через СБП → расход людям");
+  assert.ok(grp["housing:out"].category_id > 0, "ЖКХ");
+  assert.ok(grp["interest:in"].category_id > 0, "проценты по вкладам");
+  const imp = await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: st, options: { filename: "domrf-closed.pdf" } }),
+  });
+  assert.equal(imp.counts.added, 5);
+  assert.deepEqual(imp.budget, { added: 4, duplicates: 0, skipped: 1 }, "ЖКХ, проценты и два перевода без пары");
+  const closed = (await req("/api/savings")).accounts.find(
+    (a) => a.account_number === "40817810000690032629"
+  );
+  assert.ok(closed, "создан отдельный счёт закрытого вклада");
+  assert.ok(closed.name.includes("закрыт 05.06.2026"), "в названии дата закрытия: " + closed.name);
+  assert.equal(closed.operations.length, 5);
+  assert.equal(closed.balance, "11668.40");
+  const apr = await req("/api/budget?month=2026-04");
+  assert.equal(apr.transactions.length, 4);
+  assert.equal(apr.summary.income, "5100.50");
+  assert.equal(apr.summary.expense, "3432.10");
+  assert.deepEqual(
+    apr.transactions.map((t) => `${t.type}:${t.category_name}`).sort(),
+    ["expense:ЖКХ", "expense:Переводы людям", "income:Переводы от людей", "income:Проценты по вкладам"]
+  );
+  // Отмена импорта убирает операции вклада, бюджета и строки индекса сверки
+  const undone = await req("/api/statements/undo", {
+    method: "POST",
+    body: JSON.stringify({ batch_id: imp.batch_id }),
+  });
+  assert.equal(undone.undone, true);
+  assert.equal(undone.removed, 9, "5 операций вклада + 4 бюджета");
+  assert.ok(
+    !(await req("/api/savings")).accounts.some((a) => a.account_number === "40817810000690032629"),
+    "счёт закрытого вклада удалён"
+  );
+  assert.equal((await req("/api/budget?month=2026-04")).transactions.length, 0);
+  const afterUndo = await req("/api/export");
+  assert.ok(
+    !afterUndo.data.statement_ops.some((r) => String(r.external_id).startsWith("domrf_c:")),
+    "строки индекса сверки этой партии удалены"
+  );
+}
+
+{
+  const st = parseStatement(sberSavingsPages());
+  const preview = await req("/api/statements/preview", {
+    method: "POST",
+    body: JSON.stringify({ statement: st }),
+  });
+  assert.equal(preview.target, "savings");
+  assert.equal(preview.account_id, null, "новый счёт Сбера — отдельный");
+  assert.equal(preview.counts.total, 4);
+  assert.equal(preview.counts.fresh, 4);
+  assert.equal(preview.budget.counts.to_import, 2, "кредит и проценты");
+  assert.equal(preview.budget.counts.skipped, 2, "свои переводы пропускаются");
+  const imp = await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: st, options: { filename: "sber-savings.pdf" } }),
+  });
+  assert.equal(imp.counts.added, 4);
+  assert.deepEqual(imp.budget, { added: 2, duplicates: 0, skipped: 2 });
+  const acc = (await req("/api/savings")).accounts.find(
+    (a) => a.account_number === "40817810042004246257"
+  );
+  assert.ok(acc, "создан счёт «Сберегательный счет»");
+  assert.equal(acc.operations.length, 4);
+  assert.equal(acc.balance, "100.00");
+  const jan = await req("/api/budget?month=2026-01");
+  assert.ok(
+    jan.transactions.some(
+      (t) => t.source === "sber" && t.category_name === "Платёж по кредиту" && t.amount === "9000.00"
+    )
+  );
+  assert.ok(
+    jan.transactions.some(
+      (t) => t.source === "sber" && t.category_name === "Проценты по вкладам" && t.amount === "1.00"
+    )
+  );
+}
+
+// ---------- Сверка переводов между выписками разных банков ----------
+{
+  const plainStatement = ({ bank, format, target = "budget", ops, extra = {} }) => ({
+    format,
+    bank,
+    bankTitle: bank,
+    title: "Тестовая выписка",
+    target,
+    account: {
+      number: "1",
+      label: null,
+      owner: "Тестовый Пользователь",
+      currency: "RUB",
+      opened_at: null,
+    },
+    period: { from: "2026-06-01", to: "2026-06-30" },
+    balances: { opening: null, closing: null, income_total: null, expense_total: null },
+    operations: ops.map((o, i) => ({
+      date: o.date,
+      time: o.time || null,
+      op_id: null,
+      amount: o.amount,
+      direction: o.direction,
+      balance_after: null,
+      bank_category: null,
+      note: o.note,
+      external_id: o.external_id || `${bank}:t${i}`,
+    })),
+    warnings: [],
+    ...extra,
+  });
+
+  // 1) Сначала закрытый счёт ДОМ.РФ: «Перевод через СБП» без пары — другому человеку
+  const domrfSt = plainStatement({
+    bank: "domrf",
+    format: "domrf_closed",
+    extra: { unknown_transfers_are_people: true },
+    ops: [
+      { date: "2026-06-05", direction: "out", amount: 500, note: "Перевод через СБП", external_id: "domrf_c:t1" },
+      { date: "2026-06-05", direction: "in", amount: 700, note: "Перевод по СБП", external_id: "domrf_c:t2" },
+    ],
+  });
+  const p1 = await req("/api/statements/preview", {
+    method: "POST",
+    body: JSON.stringify({ statement: domrfSt }),
+  });
+  assert.deepEqual(p1.transfer_matching, { own: 0, people: 2, unknown: 0 });
+  const i1 = await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: domrfSt, options: { filename: "d1.pdf" } }),
+  });
+  assert.equal(i1.counts.added, 2);
+  const jun1 = await req("/api/budget?month=2026-06");
+  assert.equal(jun1.transactions.length, 2);
+  assert.ok(
+    jun1.transactions.some(
+      (t) => t.type === "expense" && t.category_name === "Переводы людям" && t.amount === "500.00"
+    )
+  );
+  assert.ok(
+    jun1.transactions.some(
+      (t) => t.type === "income" && t.category_name === "Переводы от людей" && t.amount === "700.00"
+    )
+  );
+
+  // Пользователь поправил операцию вручную — автосверка её не трогает
+  const edited = jun1.transactions.find((t) => t.type === "expense");
+  await req(`/api/budget/transactions/${edited.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ note: "оставил как есть" }),
+  });
+
+  // 2) Загружаем Сбер: встречные исходящие 500 и 700 → переводы «себе»
+  const sberSt = plainStatement({
+    bank: "sber",
+    format: "sber_account",
+    ops: [
+      {
+        date: "2026-06-05",
+        direction: "in",
+        amount: 500,
+        note: "Перевод из Bank DOM.RF. Операция по счету ****3339",
+        external_id: "sber:ow1",
+      },
+      {
+        date: "2026-06-05",
+        direction: "out",
+        amount: 700,
+        note: "Перевод в Bank DOM.RF. Операция по счету ****3339",
+        external_id: "sber:ow2",
+      },
+    ],
+  });
+  const p2 = await req("/api/statements/preview", {
+    method: "POST",
+    body: JSON.stringify({ statement: sberSt }),
+  });
+  assert.deepEqual(p2.counts, { total: 2, fresh: 2, duplicates: 0, to_import: 0, skipped: 2 });
+  const i2 = await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: sberSt, options: { filename: "s.pdf" } }),
+  });
+  assert.equal(i2.counts.added, 0);
+  const jun2 = await req("/api/budget?month=2026-06");
+  assert.equal(jun2.transactions.length, 1, "встречные поступления отменили авто-перевод, правка пользователя осталась");
+  assert.equal(jun2.transactions[0].note, "оставил как есть");
+  const idx = await req("/api/export");
+  const rules = Object.fromEntries(
+    idx.data.statement_ops
+      .filter((r) => r.external_id.startsWith("domrf_c:"))
+      .map((r) => [r.external_id, r.rule])
+  );
+  assert.equal(rules["domrf_c:t1"], "own_transfer", "в индексе правило пересчитано");
+  assert.equal(rules["domrf_c:t2"], "own_transfer");
+
+  // 3) Обратный порядок: сначала Сбер, потом ДОМ.РФ — пара видна уже в превью
+  const sberSt2 = plainStatement({
+    bank: "sber",
+    format: "sber_account",
+    ops: [
+      {
+        date: "2026-06-20",
+        direction: "out",
+        amount: 1200,
+        note: "Перевод в Bank DOM.RF. Операция по счету ****3339",
+        external_id: "sber:ow3",
+      },
+    ],
+  });
+  await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: sberSt2 }),
+  });
+  const domrfSt2 = plainStatement({
+    bank: "domrf",
+    format: "domrf_closed",
+    extra: { unknown_transfers_are_people: true },
+    ops: [
+      { date: "2026-06-20", direction: "in", amount: 1200, note: "Перевод по СБП", external_id: "domrf_c:t3" },
+    ],
+  });
+  const p3 = await req("/api/statements/preview", {
+    method: "POST",
+    body: JSON.stringify({ statement: domrfSt2 }),
+  });
+  assert.deepEqual(p3.transfer_matching, { own: 1, people: 0, unknown: 0 }, "пара найдена в превью");
+  const g3 = Object.fromEntries(p3.groups.map((g) => [g.key, g]));
+  assert.equal(g3["own_transfer:in"].category_id, 0);
+  assert.equal(p3.counts.to_import, 0);
+
+  // 4) Т-Банк: та же операция в выписке по договору и в справке (там есть время,
+  //    внешние id разные) — дубль по дате/направлению/сумме внутри одного банка
+  const tb1 = plainStatement({
+    bank: "tbank",
+    format: "tbank_account",
+    ops: [
+      {
+        date: "2026-06-10",
+        direction: "out",
+        amount: 444,
+        note: "Оплата в PYATEROCHKA 1",
+        external_id: "tbank:aaa",
+      },
+    ],
+  });
+  const impTb1 = await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: tb1 }),
+  });
+  assert.equal(impTb1.counts.added, 1);
+  const tb2 = plainStatement({
+    bank: "tbank",
+    format: "tbank_reference",
+    ops: [
+      {
+        date: "2026-06-10",
+        time: "12:00",
+        direction: "out",
+        amount: 444,
+        note: "Оплата в PYATEROCHKA 1",
+        external_id: "tbank:bbb",
+      },
+      {
+        date: "2026-06-11",
+        direction: "out",
+        amount: 555,
+        note: "Оплата в PYTEROCHKA 2",
+        external_id: "tbank:ccc",
+      },
+    ],
+  });
+  const pTb2 = await req("/api/statements/preview", {
+    method: "POST",
+    body: JSON.stringify({ statement: tb2 }),
+  });
+  assert.equal(pTb2.counts.duplicates, 1, "пересечение форматов того же банка");
+  assert.equal(pTb2.counts.fresh, 1);
+}
+
+console.log("[test-statements] OK: PDF-экстрактор, 7 форматов выписок, сверка переводов, импорт, дедупликация, отмена");

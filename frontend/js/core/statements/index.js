@@ -5,11 +5,22 @@
 
 import { allRows, hashString } from "./common.js";
 import { domrfDeposit } from "./domrf-deposit.js";
+import { domrfClosed } from "./domrf-closed.js";
 import { sberAccount } from "./sber-account.js";
+import { sberSavings } from "./sber-savings.js";
 import { tbankAccount } from "./tbank-account.js";
+import { tbankReference } from "./tbank-reference.js";
 import { ozonAccount } from "./ozon-account.js";
 
-export const STATEMENT_FORMATS = [domrfDeposit, sberAccount, tbankAccount, ozonAccount];
+export const STATEMENT_FORMATS = [
+  domrfDeposit,
+  domrfClosed,
+  sberAccount,
+  sberSavings,
+  tbankAccount,
+  tbankReference,
+  ozonAccount,
+];
 
 /** Список форматов для выпадающего списка в интерфейсе. */
 export function listStatementFormats() {

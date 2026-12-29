@@ -21,7 +21,9 @@ function detect(pages) {
   const text = allRows(pages)
     .map((r) => r.text)
     .join("\n");
-  return /ОЗОН\s*Банк/i.test(text) || /Справка\s+о\s+движении\s+средств/i.test(text);
+  // «Справка о движении средств» — общий заголовок (такой же есть у Т-Банка),
+  // поэтому ориентируемся только на название банка.
+  return /ОЗОН\s*Банк/i.test(text);
 }
 
 function parseHeader(rows, statement) {

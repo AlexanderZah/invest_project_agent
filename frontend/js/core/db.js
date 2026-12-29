@@ -5,7 +5,7 @@
 // IndexedDB стирается — поэтому в приложении есть экспорт/импорт бэкапа.
 
 const DB_NAME = "divcash";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 export const STORES = [
   "meta",
@@ -22,6 +22,7 @@ export const STORES = [
   "budget_categories",
   "budget_transactions",
   "budget_limits",
+  "statement_ops",
 ];
 
 let dbPromise = null;
@@ -117,6 +118,13 @@ export function openDb() {
       }
       // Лимит — один на категорию, поэтому ключ записи — category_id.
       ensureStore("budget_limits", { keyPath: "category_id" });
+
+      // Индекс операций импортированных выписок (включая пропущенные): нужен,
+      // чтобы отличать переводы между своими счетами от переводов другим людям.
+      const stmtOps = ensureStore("statement_ops", { keyPath: "external_id" });
+      if (!stmtOps.indexNames.contains("import_batch")) {
+        stmtOps.createIndex("import_batch", "import_batch", { unique: false });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

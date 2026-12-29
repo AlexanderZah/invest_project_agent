@@ -19,6 +19,7 @@ import {
   defaultCategoryId,
   ruleGroupKey,
 } from "./statements/rules.js";
+import { resolveTransferRules } from "./statements/transfer-match.js";
 
 const IMPORTS_KEY = "statement_imports";
 const BANK_NAME_RE = {
@@ -48,14 +49,83 @@ function sumOps(ops) {
   return { income: round2(income), expense: round2(expense) };
 }
 
-/** Проставляет операциям правило категории и ключ группы. */
-function enrichOperations(statement) {
-  const ctx = { owner: statement.account ? statement.account.owner : null };
-  for (const op of statement.operations || []) {
-    if (!op.rule) op.rule = classifyOperation(op, ctx);
-    op.group = ruleGroupKey(op.rule, op.direction);
+function statementSource(statement) {
+  return statement.bank || "unknown";
+}
+
+/** Операции других банков из индекса — для сверки переводов без контрагента. */
+async function loadStatementPeers(statement) {
+  const rows = await db.getAll("statement_ops");
+  const src = statementSource(statement);
+  return rows.filter((r) => r.source !== src).map(indexItemOfRow);
+}
+
+function indexItemOfRow(r) {
+  return {
+    source: r.source,
+    date: r.date,
+    time: r.time || "",
+    direction: r.direction,
+    amount: Number(r.amount) || 0,
+    base_rule: r.base_rule || r.rule,
+    people_default: !!r.people_default,
+  };
+}
+
+/**
+ * Проставляет операциям правило категории и ключ группы.
+ * «Переводы без контрагента» сверяются со встречными переводами в других
+ * загруженных выписках (тот же счёт в другом банке): нашлась пара — свой
+ * перевод, нет — зависит от формата (см. unknown_transfers_are_people).
+ */
+function enrichOperations(statement, peers = []) {
+  const ctx = {
+    owner: statement.account ? statement.account.owner : null,
+    account_number: normAccount(statement.account ? statement.account.number : null),
+  };
+  const src = statementSource(statement);
+  const peopleDefault = !!statement.unknown_transfers_are_people;
+  const ops = statement.operations || [];
+  for (const op of ops) {
+    op.base_rule = classifyOperation(op, ctx);
+    op.rule = op.base_rule;
+    op.matched_transfer = false;
+  }
+  const items = [
+    ...peers,
+    ...ops.map((op) => ({
+      source: src,
+      date: op.date,
+      time: op.time || "",
+      direction: op.direction,
+      amount: Number(op.amount) || 0,
+      base_rule: op.base_rule,
+      people_default: peopleDefault,
+    })),
+  ];
+  const rules = resolveTransferRules(items);
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i];
+    const rule = rules[peers.length + i] || op.base_rule;
+    op.rule = rule;
+    op.matched_transfer = op.base_rule === "transfer" && rule === "own_transfer";
+    op.group = ruleGroupKey(rule, op.direction);
   }
   return statement;
+}
+
+/** Сводка по переводам без контрагента для превью. */
+function transferMatchingSummary(ops) {
+  let own = 0;
+  let people = 0;
+  let unknown = 0;
+  for (const op of ops || []) {
+    if (op.base_rule !== "transfer") continue;
+    if (op.rule === "own_transfer") own += 1;
+    else if (op.rule === "transfer_other" || op.rule === "transfer_nastya") people += 1;
+    else unknown += 1;
+  }
+  return { own, people, unknown };
 }
 
 function opKey(op) {
@@ -67,32 +137,47 @@ function opKey(op) {
  * @param {Array<{date:string,direction:string,amount:number,external_id?:string}>} existing
  * @param {Array} stmtOps
  */
-export function planOperations(existing, stmtOps, { skipSimilar = true } = {}) {
+export function planOperations(existing, stmtOps, { skipSimilar = true, bank = null } = {}) {
   const existingIds = new Set((existing || []).map((o) => o.external_id).filter(Boolean));
   // «Похожие» ищем только среди ручных/старых операций (без external_id):
   // импортированные операции сверяются по id, а операции другого банка с той же
   // датой и суммой — это реальные разные операции, их глушить нельзя.
   const counts = new Map();
+  // Отдельно — импортированные операции того же банка: та же операция может
+  // прийти в другом формате выписки (например, справка Т-Банка и выписка по
+  // договору за пересекающийся период) с другим внешним id.
+  const bankCounts = new Map();
   for (const op of existing || []) {
-    if (op.external_id) continue;
     const k = opKey(op);
-    counts.set(k, (counts.get(k) || 0) + 1);
+    if (!op.external_id) counts.set(k, (counts.get(k) || 0) + 1);
+    else if (bank && op.source === bank) {
+      bankCounts.set(k, (bankCounts.get(k) || 0) + 1);
+    }
   }
+  const take = (map, k) => {
+    const n = map.get(k) || 0;
+    if (n > 0) {
+      map.set(k, n - 1);
+      return true;
+    }
+    return false;
+  };
   const fresh = [];
   const duplicates = [];
   for (const op of stmtOps || []) {
+    const k = opKey(op);
     if (op.external_id && existingIds.has(op.external_id)) {
+      take(bankCounts, k);
       duplicates.push({ op, reason: "id" });
       continue;
     }
-    if (skipSimilar) {
-      const k = opKey(op);
-      const n = counts.get(k) || 0;
-      if (n > 0) {
-        counts.set(k, n - 1);
-        duplicates.push({ op, reason: "similar" });
-        continue;
-      }
+    if (skipSimilar && take(counts, k)) {
+      duplicates.push({ op, reason: "similar" });
+      continue;
+    }
+    if (bank && take(bankCounts, k)) {
+      duplicates.push({ op, reason: "similar" });
+      continue;
     }
     fresh.push(op);
   }
@@ -111,6 +196,7 @@ function describeStatement(statement) {
       label: statement.account ? statement.account.label : null,
       owner: statement.account ? statement.account.owner : null,
       opened_at: statement.account ? statement.account.opened_at : null,
+      closed_at: statement.account ? statement.account.closed_at || null : null,
     },
     period: statement.period || { from: null, to: null },
     balances: statement.balances || {},
@@ -141,9 +227,15 @@ function pickSavingsAccount(accounts, statement, preferred) {
     const byNum = accounts.find((a) => normAccount(a.account_number) === num);
     if (byNum) return byNum;
   }
-  const re = BANK_NAME_RE[statement.bank];
+  // По банку подбираем только счёт без номера (первая привязка): в одном банке
+  // может быть несколько счетов (в т.ч. закрытые) — их не перепутаем.
+  // Закрытый счёт к действующему счёту того же банка не привязываем.
+  const closed = !!(statement.account && statement.account.closed_at);
+  const re = closed ? null : BANK_NAME_RE[statement.bank];
   if (re) {
-    const byBank = accounts.find((a) => re.test(`${a.bank || ""} ${a.name || ""}`));
+    const byBank = accounts.find(
+      (a) => !normAccount(a.account_number) && re.test(`${a.bank || ""} ${a.name || ""}`)
+    );
     if (byBank) return byBank;
   }
   return null;
@@ -151,8 +243,10 @@ function pickSavingsAccount(accounts, statement, preferred) {
 
 function suggestSavingsName(statement) {
   const label = (statement.account && statement.account.label) || "Накопительный счёт";
+  const closed = statement.account && statement.account.closed_at;
+  const closedText = closed ? ` (закрыт ${String(closed).split("-").reverse().join(".")})` : "";
   const bank = statement.bankTitle || "";
-  return `${label}${bank ? ` · ${bank}` : ""}`;
+  return `${label}${closedText}${bank ? ` · ${bank}` : ""}`;
 }
 
 function savingsExistingOps(ops) {
@@ -170,13 +264,17 @@ function budgetExistingOps(ops) {
     direction: t.type === "income" ? "in" : "out",
     amount: Number(t.amount) || 0,
     external_id: t.external_id || null,
+    source: t.source || null,
   }));
 }
 
 async function computeBudgetPart(statement, options, skipSimilar) {
   const categories = await listBudgetCategories();
   const existing = budgetExistingOps(await db.getAll("budget_transactions"));
-  const plan = planOperations(existing, statement.operations, { skipSimilar });
+  const plan = planOperations(existing, statement.operations, {
+    skipSimilar,
+    bank: statementSource(statement),
+  });
   const freshSet = new Set(plan.fresh);
 
   const groupMap = new Map();
@@ -351,7 +449,8 @@ export async function previewStatementImport(statement, options = {}) {
   if (!statement || !Array.isArray(statement.operations)) {
     throw new Error("Нет данных выписки");
   }
-  enrichOperations(statement);
+  const peers = await loadStatementPeers(statement);
+  enrichOperations(statement, peers);
   const skipSimilar = options.skip_similar !== false;
   const imports = await importsList();
   const already =
@@ -362,6 +461,7 @@ export async function previewStatementImport(statement, options = {}) {
     already_imported: already
       ? { at: already.at, file: already.file || "", counts: already.counts || null }
       : null,
+    transfer_matching: transferMatchingSummary(statement.operations),
   };
   if (statement.target === "savings") {
     return previewSavings(statement, options, common, skipSimilar);
@@ -392,8 +492,111 @@ async function recordImport(rec) {
   await db.setMeta(IMPORTS_KEY, list.slice(0, 30));
 }
 
+/**
+ * Сохранить операции выписки в индекс (включая пропущенные): по нему следующие
+ * импорты отличают переводы между своими счетами от переводов другим людям.
+ * При повторном импорте строка обновляется, но партия (import_batch) остаётся
+ * от первого импорта — отмена нового файла не удалит индекс чужих операций.
+ */
+async function saveStatementOps(statement, { batchId, now }) {
+  const src = statementSource(statement);
+  const existing = await db.getAll("statement_ops");
+  const byId = new Map(existing.map((r) => [r.external_id, r]));
+  const peopleDefault = !!statement.unknown_transfers_are_people;
+  const rows = [];
+  for (const op of statement.operations || []) {
+    if (!op.external_id) continue;
+    const prev = byId.get(op.external_id);
+    rows.push({
+      ...(prev || {}),
+      external_id: op.external_id,
+      source: src,
+      format: statement.format || null,
+      date: op.date,
+      time: op.time || null,
+      direction: op.direction === "in" ? "in" : "out",
+      amount: round2(op.amount),
+      note: op.note || "",
+      base_rule: op.base_rule || op.rule,
+      rule: op.rule,
+      people_default: peopleDefault,
+      import_batch: prev ? prev.import_batch : batchId,
+      created_at: prev ? prev.created_at : now,
+    });
+  }
+  if (rows.length) await db.putMany("statement_ops", rows);
+}
+
+/**
+ * Пересчёт правил всех сохранённых операций выписок после нового импорта:
+ * встречная операция в новой выписке превращает «перевод человеку» в «перевод
+ * между своими счетами» (и наоборот) — приводим операции бюджета в соответствие.
+ * Трогаем только автоматически созданные импортом операции (auto_rule); если
+ * пользователь редактировал операцию, auto_rule сбрасывается и её не трогаем.
+ */
+async function reconcileTransferRules({ batchId, now }) {
+  const rows = await db.getAll("statement_ops");
+  if (!rows.length) return { changed: 0 };
+  const results = resolveTransferRules(rows.map(indexItemOfRow));
+  const changed = [];
+  rows.forEach((row, i) => {
+    const next = results[i] || row.rule;
+    if (next && next !== row.rule) changed.push({ row, oldRule: row.rule, newRule: next });
+  });
+  if (!changed.length) return { changed: 0 };
+
+  const categories = await listBudgetCategories();
+  const byId = new Map(categories.map((c) => [Number(c.id), c]));
+  const txs = await db.getAll("budget_transactions");
+  const txByExt = new Map();
+  for (const t of txs) if (t.external_id) txByExt.set(t.external_id, t);
+
+  const isBudgetRule = (rule) => rule === "transfer_other" || rule === "transfer_nastya";
+  for (const { row, oldRule, newRule } of changed) {
+    const tx = txByExt.get(row.external_id);
+    const wasBudget = isBudgetRule(oldRule);
+    const willBudget = isBudgetRule(newRule);
+    if (wasBudget && !willBudget) {
+      if (tx && tx.auto_rule === oldRule) {
+        await db.del("budget_transactions", tx.id);
+        txByExt.delete(row.external_id);
+      }
+    } else if (!wasBudget && willBudget && !tx) {
+      const direction = row.direction === "in" ? "in" : "out";
+      const categoryId = Number(defaultCategoryId(newRule, direction, categories) || 0);
+      const cat = categoryId ? byId.get(categoryId) : null;
+      const kind = direction === "in" ? "income" : "expense";
+      if (cat && cat.kind === kind && !cat.archived) {
+        const newTx = {
+          type: kind,
+          amount: round2(row.amount),
+          date: row.date,
+          time: row.time || null,
+          category_id: categoryId,
+          note: row.note || "",
+          source: row.source || null,
+          external_id: row.external_id,
+          import_batch: row.import_batch || batchId,
+          created_at: now,
+          rule: newRule,
+          auto_rule: newRule,
+        };
+        newTx.id = await db.put("budget_transactions", newTx);
+        txByExt.set(row.external_id, newTx);
+      }
+    }
+    row.rule = newRule;
+  }
+  await db.putMany(
+    "statement_ops",
+    changed.map((c) => c.row)
+  );
+  return { changed: changed.length };
+}
+
 async function applySavings(statement, options) {
-  enrichOperations(statement);
+  const peers = await loadStatementPeers(statement);
+  enrichOperations(statement, peers);
   const skipSimilar = options.skip_similar !== false;
   const accounts = await db.getAll("savings_accounts");
   let target = pickSavingsAccount(accounts, statement, options.account_id);
@@ -422,6 +625,7 @@ async function applySavings(statement, options) {
       payout: "monthly",
       capitalize: true,
       account_number: num,
+      closed_at: (statement.account && statement.account.closed_at) || null,
       bank_id: statement.bank || null,
       source: statement.format || null,
       created_at: now,
@@ -504,6 +708,9 @@ async function applySavings(statement, options) {
     };
   }
 
+  await saveStatementOps(statement, { batchId, now });
+  await reconcileTransferRules({ batchId, now });
+
   const counts = { added, duplicates: plan.duplicates.length, skipped: 0 };
   // пустой импорт (всё уже есть) в историю не пишем
   if (added > 0 || (budget && budget.added > 0)) {
@@ -569,6 +776,8 @@ async function insertBudgetOps({ ops, categories, mapping, statement, batchId, n
       external_id: op.external_id || null,
       import_batch: batchId,
       created_at: now,
+      rule: op.rule || null,
+      auto_rule: op.rule || null,
     });
     added += 1;
   }
@@ -576,7 +785,8 @@ async function insertBudgetOps({ ops, categories, mapping, statement, batchId, n
 }
 
 async function applyBudget(statement, options) {
-  enrichOperations(statement);
+  const peers = await loadStatementPeers(statement);
+  enrichOperations(statement, peers);
   const skipSimilar = options.skip_similar !== false;
   const part = await computeBudgetPart(statement, options, skipSimilar);
   const now = new Date().toISOString();
@@ -589,6 +799,9 @@ async function applyBudget(statement, options) {
     batchId,
     now,
   });
+
+  await saveStatementOps(statement, { batchId, now });
+  await reconcileTransferRules({ batchId, now });
 
   const counts = {
     added: inserted.added,
@@ -635,6 +848,10 @@ export async function undoStatementImport(batchId) {
       await db.del("savings_operations", o.id);
       removed += 1;
     }
+  }
+  // индекс операций выписки (для сверки переводов) — убираем строки этой партии
+  for (const r of await db.getByIndex("statement_ops", "import_batch", batchId)) {
+    await db.del("statement_ops", r.external_id);
   }
 
   let removedAccount = false;

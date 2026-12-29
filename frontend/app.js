@@ -4314,6 +4314,23 @@ function statementPreviewHtml(p) {
       <div class="row"><span>Уже есть (дубли)</span><span>${c.duplicates || 0}</span></div>
       ${p.target === "budget" && c.skipped ? `<div class="row"><span>Пропустить по правилам</span><span>${c.skipped}</span></div>` : ""}
       ${
+        p.transfer_matching &&
+        (p.transfer_matching.own || p.transfer_matching.people || p.transfer_matching.unknown)
+          ? `<div class="row"><span>Переводы без контрагента</span><span>${[
+              p.transfer_matching.own ? `себе ${p.transfer_matching.own}` : "",
+              p.transfer_matching.people ? `людям ${p.transfer_matching.people}` : "",
+              p.transfer_matching.unknown ? `не определено ${p.transfer_matching.unknown}` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}</span></div>`
+          : ""
+      }
+      ${
+        p.transfer_matching && p.transfer_matching.people
+          ? `<div class="muted-small statement-hint">Переводы без контрагента сверяются с уже загруженными выписками других банков: есть встречное поступление — перевод между своими счетами, нет — другому человеку. Если загрузить выписки позже, статус пересчитается.</div>`
+          : ""
+      }
+      ${
         budgetCounts
           ? `<div class="row"><span>Также в бюджет (переводы другим людям и оплаты)</span><span>${
               budgetCounts.to_import || 0

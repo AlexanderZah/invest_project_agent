@@ -12,7 +12,7 @@
 - Всё считается на телефоне: Capacitor 9 + статический JS (`frontend/`) + IndexedDB.
   Сервера, бэкенда и облака нет — FastAPI/PostgreSQL удалены и остались только в истории git.
 - Пакет `ru.alexzah.divcash`, minSdk 26 (Android 8.0+), target/compile SDK 37.
-- Текущая версия: `0.1.7` (`versionCode 8`). При релизе версия поднимается в
+- Текущая версия: `0.1.8` (`versionCode 9`). При релизе версия поднимается в
   `mobile/android/app/build.gradle` (`versionCode` + 1, `versionName`), `mobile/package.json`,
   `mobile/package-lock.json` и `mobile/README.md`.
 
