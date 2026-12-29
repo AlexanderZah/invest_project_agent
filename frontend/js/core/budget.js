@@ -334,6 +334,37 @@ export function computeBudgetProgress(transactions = [], limits = [], month) {
 }
 
 /**
+ * «Можно потратить» до конца месяца по лимитам (как в популярных финтех-приложениях):
+ * остаток лимитов / оставшиеся дни. Для прошлых месяцев — просто остаток/перерасход.
+ * @param {{total_limit?: string|number, total_spent?: string|number}} progress результат computeBudgetProgress
+ * @param {string} month "YYYY-MM"
+ * @param {string} today "YYYY-MM-DD"
+ */
+export function computeSafeToSpend(progress, month, today = todayStr()) {
+  const key = normalizeMonth(month) || monthOf(today);
+  const totalLimit = num(progress && progress.total_limit);
+  const totalSpent = num(progress && progress.total_spent);
+  const remaining = totalLimit - totalSpent;
+  const isCurrent = key && monthOf(today) === key;
+  const daysIn = key ? daysInMonth(key) : 0;
+  const todayDay = isCurrent ? Number(String(today).slice(8, 10)) : 0;
+  const daysLeft = isCurrent
+    ? Math.max(1, daysIn - (Number.isFinite(todayDay) && todayDay > 0 ? todayDay : 1) + 1)
+    : null;
+  const perDay = isCurrent && remaining > 0 && daysLeft > 0 ? remaining / daysLeft : null;
+  return {
+    has_limits: totalLimit > 0,
+    total_limit: q2(totalLimit),
+    total_spent: q2(totalSpent),
+    remaining: q2(remaining),
+    over: totalLimit > 0 && totalSpent > totalLimit,
+    is_current: isCurrent,
+    days_left: daysLeft,
+    per_day: perDay === null ? null : q2(perDay),
+  };
+}
+
+/**
  * Доходы/расходы/остаток по месяцам (для отчётов).
  * Инвестиционные категории (см. INVESTMENT_CATEGORY_NAMES) попадают в
  * `investments` и `expense_all`, но не уменьшают `expense` и остаток.

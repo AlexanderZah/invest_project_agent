@@ -18,13 +18,13 @@ globalThis.localStorage = {
 const { localApiRequest } = await import("../../frontend/js/core/local-api.js");
 const { setToken } = await import("../../frontend/js/core/tokenStore.js");
 const { createStore } = await import("../../frontend/js/core/store.js");
-const { listInstrumentsGrouped, computeDashboardMetrics, projectCapital, computeTrailingIncomeAverage } = await import(
+const { listInstrumentsGrouped, computeDashboardMetrics, projectCapital, computeTrailingIncomeAverage, computeTrailingContributions, applyInflation } = await import(
   "../../frontend/js/core/analytics.js"
 );
 const { computeSavingsAccount, computeSavingsSummary } = await import(
   "../../frontend/js/core/savings.js"
 );
-const { computeMonthSummary, computeBudgetProgress, computeMonthlyTrend, computePeriodCategories } = await import(
+const { computeMonthSummary, computeBudgetProgress, computeMonthlyTrend, computePeriodCategories, computeSafeToSpend } = await import(
   "../../frontend/js/core/budget.js"
 );
 const { computeBrokerTrades } = await import("../../frontend/js/core/broker.js");
@@ -204,10 +204,10 @@ assert.equal(res1.payments.coupons, 1, "купон");
 assert.equal(res1.payments.dividends, 1, "дивиденд");
 assert.deepEqual(res1.snapshots, { accounts: 1, created: 1, updated: 0 });
 
-// Портфель: SBER 10*300 = 3000; ОФЗ 5*1000 + 12.5 = 5012.5 → 8012.5
+// Портфель: SBER 10*300 = 3000; ОФЗ 5*(1000 + 12.5 НКД на бумагу) = 5062.5 → 8062.5
 const summary = await localApiRequest("/api/analytics/summary");
 const fy = summary.accounts[0].forward_yield;
-assert.equal(fy.total_value, "8012.50");
+assert.equal(fy.total_value, "8062.50");
 assert.equal(fy.total_deposits, "100000.00");
 
 // «За сегодня» в реальном времени: из дневных свечей (закрытие прошлого дня),
@@ -237,7 +237,7 @@ assert.equal(instSber.change_today_pct, "3.45");
 assert.equal(instBond.change_today, "50.00", "ОФЗ (1000-990)*5");
 assert.equal(instBond.change_today_pct, "1.01");
 const bond = inst.instruments.find((i) => i.ticker === "SU26238");
-assert.equal(bond.current_value, "5012.50");
+assert.equal(bond.current_value, "5062.50", "цена + НКД на бумагу, умноженные на количество");
 assert.equal(bond.forward_income_total, "177.50");
 const sber = inst.instruments.find((i) => i.ticker === "SBER");
 assert.equal(sber.received_income, "25.00");
@@ -254,7 +254,7 @@ assert.equal(sber.maturity_date, null, "у акции нет даты погаш
 // История: один снапшот за сегодня
 const hist = await localApiRequest("/api/analytics/portfolio-history?days=90");
 assert.equal(hist.series.length, 1);
-assert.equal(hist.series[0].value, "8012.50");
+assert.equal(hist.series[0].value, "8062.50");
 
 // Пополнения
 const stats = await localApiRequest("/api/analytics/contribution-stats");
@@ -297,7 +297,7 @@ const imported = await localApiRequest("/api/import", {
 });
 assert.equal(imported.imported, true);
 const summary2 = await localApiRequest("/api/analytics/summary");
-assert.equal(summary2.total_value, "8012.50");
+assert.equal(summary2.total_value, "8062.50");
 
 // ---------- Удаление портфеля, скрытие от синхронизации и возврат ----------
 
@@ -333,7 +333,7 @@ assert.equal(resAgain.portfolios_error, undefined);
 assert.equal(resAgain.portfolios.accounts, 1);
 assert.equal(resAgain.portfolios.positions, 2);
 const summary3 = await localApiRequest("/api/analytics/summary");
-assert.equal(summary3.total_value, "8012.50");
+assert.equal(summary3.total_value, "8062.50");
 
 // ---------- Мультивыбор портфелей и группировка одинаковых инструментов ----------
 
@@ -425,6 +425,62 @@ assert.equal(trailingAll.avg_monthly, "750.67");
 const trailingAcc1 = computeTrailingIncomeAverage(sampleStore, 1, sampleToday);
 assert.ok(Number(trailingAcc1.avg_monthly) > 0, "по портфелю — своё среднее");
 assert.ok(Number(trailingAcc1.avg_monthly) < Number(trailingAll.avg_monthly));
+
+// Пополнения за последние 12 месяцев: в фикстуре одно пополнение 30 000 ₽ (10.06.2026)
+const trailingContrib = computeTrailingContributions(sampleStore, null, sampleToday);
+assert.equal(trailingContrib.count, 1);
+assert.equal(trailingContrib.total, "30000.00");
+assert.equal(trailingContrib.avg_monthly, "2500.00", "30000 / 12 месяцев");
+const trailingContribAcc = computeTrailingContributions(sampleStore, 2, sampleToday);
+assert.ok(Number.isFinite(Number(trailingContribAcc.avg_monthly)));
+
+// Калькулятор: «авто»-пополнение — среднее за 12 месяцев (а не за всю историю)
+const projAuto = projectCapital(sampleStore, { accountId: null, today: sampleToday, years: 2 });
+assert.equal(projAuto.contribution_source, "auto_trailing");
+assert.equal(projAuto.monthly_contribution, "2500.00");
+
+// Инфляция: реальная стоимость в сегодняшних деньгах
+const inf = applyInflation(projAuto, 10);
+assert.ok(inf, "блок инфляции считается");
+assert.equal(inf.pct, "10.00");
+assert.equal(inf.rows.length, projAuto.schedule.length);
+assert.equal(
+  inf.real_future_value,
+  (Number(projAuto.schedule[1].end) / 1.21).toFixed(2),
+  "конец 2-го года, делённый на 1.1^2"
+);
+assert.ok(Number(inf.inflation_loss) > 0, "инфляция «съедает» часть будущей суммы");
+assert.ok(Number(inf.real_yield_pct) < Number(projAuto.effective_yield_pct));
+assert.equal(applyInflation(projAuto, 0), null, "без инфляции блок не добавляется");
+
+// «Можно потратить сегодня» по лимитам
+const safe = computeSafeToSpend(
+  { total_limit: "10000.00", total_spent: "4000.00" },
+  "2026-01",
+  "2026-01-11"
+);
+assert.equal(safe.has_limits, true);
+assert.equal(safe.remaining, "6000.00");
+assert.equal(safe.over, false);
+assert.equal(safe.is_current, true);
+assert.equal(safe.days_left, 21, "31 − 11 + 1");
+assert.equal(safe.per_day, "285.71");
+const safeOver = computeSafeToSpend(
+  { total_limit: "10000.00", total_spent: "12000.00" },
+  "2026-01",
+  "2026-01-20"
+);
+assert.equal(safeOver.over, true);
+assert.equal(safeOver.remaining, "-2000.00");
+assert.equal(safeOver.per_day, null);
+const safePast = computeSafeToSpend(
+  { total_limit: "10000.00", total_spent: "4000.00" },
+  "2025-12",
+  "2026-01-11"
+);
+assert.equal(safePast.is_current, false);
+assert.equal(safePast.per_day, null);
+assert.equal(safePast.remaining, "6000.00");
 
 // Без прошлых снапшотов «за сегодня» — null, а не выдуманный ноль.
 const noSnapStore = createStore({

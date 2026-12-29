@@ -14,6 +14,7 @@ import { downloadBackup, restoreBackupFromFile } from "./js/core/backup.js";
 import { addDays, todayStr } from "./js/core/dates.js";
 import { extractPdfText } from "./js/core/pdf-text.js";
 import { listStatementFormats, parseStatement } from "./js/core/statements/index.js";
+import { classifyOperation, defaultCategoryId } from "./js/core/statements/rules.js";
 
 const API = "";
 
@@ -135,6 +136,45 @@ function pctClass(value) {
 
 // ---------- Табы ----------
 
+const LAST_TAB_KEY = "last-tab";
+const TAB_IDS = [
+  "dashboard",
+  "instruments",
+  "savings",
+  "budget",
+  "cashback",
+  "calendar",
+  "calculator",
+  "settings",
+];
+
+/** Последняя открытая вкладка — возвращаемся на неё при запуске. */
+function loadLastTab() {
+  try {
+    const t = localStorage.getItem(LAST_TAB_KEY);
+    return TAB_IDS.includes(t) ? t : "dashboard";
+  } catch (e) {
+    return "dashboard";
+  }
+}
+
+function saveLastTab(tab) {
+  if (!TAB_IDS.includes(tab)) return;
+  try {
+    localStorage.setItem(LAST_TAB_KEY, tab);
+  } catch (e) {
+    // не критично
+  }
+}
+
+function scrollTopSafe() {
+  try {
+    window.scrollTo({ top: 0 });
+  } catch (e) {
+    // не критично
+  }
+}
+
 function activateTab(tab) {
   const btn = document.querySelector(`.tabs button[data-tab="${tab}"]`);
   if (!btn) return false;
@@ -142,6 +182,8 @@ function activateTab(tab) {
   document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
   btn.classList.add("active");
   document.getElementById("tab-" + tab).classList.add("active");
+  saveLastTab(tab);
+  scrollTopSafe();
   if (tab === "dashboard") loadChart();
   if (tab === "instruments") {
     closeInstrumentCard();
@@ -149,6 +191,7 @@ function activateTab(tab) {
   }
   if (tab === "savings") loadSavings();
   if (tab === "budget") loadBudget();
+  if (tab === "cashback") loadCashback();
   if (tab === "calendar") loadCalendar();
   if (tab === "calculator") {
     loadAccountsIntoSelects().then(() => {
@@ -2392,11 +2435,18 @@ async function loadContributionHint() {
     let url = "/api/analytics/contribution-stats";
     if (accountId) url += `?account_id=${accountId}`;
     const stats = await api(url);
-    if (Number(stats.count) > 0) {
-      input.placeholder = `авто: ${fmtMoney(stats.avg_monthly)}/мес`;
+    const trailing = stats.trailing || null;
+    if (trailing && Number(trailing.count) > 0) {
+      // «Авто» = среднее за последние 12 месяцев (как и в самом расчёте)
+      input.placeholder = `авто: ${fmtMoney(trailing.avg_monthly)}/мес (за 12 мес)`;
       input.title =
-        `Среднее за ${stats.months} мес. с ${fmtDate(stats.first_date)} ` +
-        `(${stats.count} пополнений на ${fmtMoney(stats.total)})`;
+        `Среднее за последние 12 месяцев: ${trailing.count} пополнений на ` +
+        `${fmtMoney(trailing.total)} (${fmtDate(trailing.first_date)} — ${fmtDate(trailing.last_date)})`;
+    } else if (Number(stats.count) > 0) {
+      input.placeholder = `авто: ${fmtMoney(stats.avg_monthly)}/мес (за всё время)`;
+      input.title =
+        `За последние 12 месяцев пополнений не было — среднее за всю историю: ` +
+        `${stats.count} пополнений на ${fmtMoney(stats.total)}`;
     } else {
       input.placeholder = "нет пополнений в истории";
       input.title = "В истории операций нет пополнений — введите вручную";
@@ -2414,7 +2464,7 @@ document.getElementById("calc-form").addEventListener("submit", (e) => {
 });
 
 /** Прогноз роста капитала: линия «стоимость» и пунктир «внесено». */
-function renderProjectionChart(schedule) {
+function renderProjectionChart(schedule, inflation = null) {
   const svg = document.getElementById("calc-chart");
   if (!svg) return;
   const block = document.getElementById("calc-chart-block");
@@ -2425,6 +2475,9 @@ function renderProjectionChart(schedule) {
     return;
   }
   if (block) block.hidden = false;
+  const realByYear = new Map();
+  for (const r of (inflation && inflation.rows) || []) realByYear.set(Number(r.year), Number(r.real_end) || 0);
+  const hasReal = realByYear.size > 0;
 
   // «Внесено» = стартовый капитал + все взносы к концу года.
   let contributed = Number(schedule[0].start) || 0;
@@ -2467,6 +2520,11 @@ function renderProjectionChart(schedule) {
 
   const valuePoints = points.map((p, i) => `${x(i)},${y(p.value)}`).join(" ");
   const investedPoints = points.map((p, i) => `${x(i)},${y(p.invested)}`).join(" ");
+  const realPoints = hasReal
+    ? points
+        .map((p, i) => `${x(i)},${y(realByYear.get(Number(p.year)) ?? p.value)}`)
+        .join(" ")
+    : "";
   const areaPath =
     `M ${x(0)},${y(points[0].value)} ` +
     points.map((p, i) => `L ${x(i)},${y(p.value)}`).join(" ") +
@@ -2495,9 +2553,12 @@ function renderProjectionChart(schedule) {
     <path class="chart-area-proj" d="${areaPath}" />
     <polyline class="chart-line-value" points="${valuePoints}" />
     <polyline class="chart-line-invested" points="${investedPoints}" />
+    ${hasReal ? `<polyline class="chart-line-real" points="${realPoints}" />` : ""}
     ${dotsSvg}
     ${xLabelSvg}
   `;
+  const legendReal = document.getElementById("calc-legend-real");
+  if (legendReal) legendReal.hidden = !hasReal;
 
   attachIndexHover(svg, {
     count: points.length,
@@ -2507,16 +2568,21 @@ function renderProjectionChart(schedule) {
     PAD,
     render: (i) => {
       const p = points[i];
+      const lines = [
+        `Взносы: ${fmtShortMoney(p.invested)} ₽`,
+        `Проценты: ${fmtShortMoney(p.interest)} ₽`,
+      ];
+      if (hasReal) {
+        const real = realByYear.get(Number(p.year));
+        if (real !== undefined) lines.push(`С инфляцией: ${fmtShortMoney(real)} ₽`);
+      }
       return {
         x: x(i),
         y: y(p.value),
         guide: true,
         marker: true,
         title: `Год ${p.year} · ${fmtShortMoney(p.value)} ₽`,
-        lines: [
-          `Взносы: ${fmtShortMoney(p.invested)} ₽`,
-          `Проценты: ${fmtShortMoney(p.interest)} ₽`,
-        ],
+        lines,
       };
     },
   });
@@ -2528,6 +2594,9 @@ async function runCalculation() {
   const pmtRaw = document.getElementById("calc-pmt").value;
   const goalRaw = document.getElementById("calc-goal") ? document.getElementById("calc-goal").value : "";
   const compareRaw = document.getElementById("calc-compare") ? document.getElementById("calc-compare").value : "";
+  const inflationRaw = document.getElementById("calc-inflation")
+    ? document.getElementById("calc-inflation").value
+    : "";
   const years = Number(document.getElementById("calc-years").value);
 
   const body = {
@@ -2537,6 +2606,7 @@ async function runCalculation() {
     monthly_contribution: pmtRaw === "" ? null : Number(pmtRaw),
     monthly_goal: goalRaw === "" ? null : Number(goalRaw),
     compare_rate_pct: compareRaw === "" ? null : Number(compareRaw),
+    inflation_pct: inflationRaw === "" ? null : Number(inflationRaw),
   };
 
   try {
@@ -2558,8 +2628,10 @@ async function runCalculation() {
         </tr>
       `;
     }
-    const sourceLabel = data.contribution_source === "auto_avg"
-      ? ' <span class="muted-small">(авто)</span>'
+    const sourceLabel = data.contribution_source === "auto_trailing"
+      ? ' <span class="muted-small">(авто, за 12 мес)</span>'
+      : data.contribution_source === "auto_avg"
+      ? ' <span class="muted-small">(авто, за всё время)</span>'
       : "";
     const rateLabel = data.rate_source === "manual"
       ? ' <span class="muted-small">(вручную)</span>'
@@ -2574,6 +2646,16 @@ async function runCalculation() {
       compareHtml = `
         <div class="row"><span>Вклад под ${fmtPct(c.rate_pct)}</span><span>${fmtMoney(c.future_value)}</span></div>
         <div class="row"><span>Разница (портфель − вклад)</span><span class="${changeClass(c.difference)}">${fmtSignedMoney(c.difference)}</span></div>
+      `;
+    }
+
+    let inflationHtml = "";
+    if (data.inflation) {
+      const inf = data.inflation;
+      inflationHtml = `
+        <div class="row"><span>С учётом инфляции ${fmtPct(inf.pct)} — реальная стоимость</span><span>${fmtMoney(inf.real_future_value)} <span class="muted-small">в сегодняшних деньгах</span></span></div>
+        <div class="row"><span>Инфляция «съест»</span><span class="negative">−${fmtMoney(inf.inflation_loss)}</span></div>
+        <div class="row"><span>Реальная доходность <span class="muted-small">(за вычетом инфляции)</span></span><span class="${changeClass(inf.real_yield_pct)}">${fmtSignedPct(inf.real_yield_pct)}</span></div>
       `;
     }
 
@@ -2610,6 +2692,7 @@ async function runCalculation() {
         <div class="row"><span>В портфеле: объявлено / прогноз</span><span>${fmtMoney(data.income_declared)} / <span class="forecast">${fmtMoney(data.income_forecast)}</span></span></div>
         <div class="row"><span>Эффективная ставка <span class="info-icon" title="С учётом реинвестирования выплат по реальному графику (сложный процент)">?</span></span><span class="positive">${fmtPct(data.effective_yield_pct)}</span></div>
         ${compareHtml}
+        ${inflationHtml}
         <div class="muted-small calc-note">Выплаты реинвестируются по реальному графику объявленных и прогнозных выплат портфеля — это сложный процент.</div>
       </div>
       ${goalHtml}
@@ -2619,6 +2702,7 @@ async function runCalculation() {
           <div class="chart-legend">
             <span><i class="dot" style="background: var(--accent)"></i>стоимость</span>
             <span><i class="dot" style="background: var(--muted)"></i>внесено</span>
+            <span id="calc-legend-real" hidden><i class="dot" style="background: var(--invest)"></i>с инфляцией</span>
           </div>
         </div>
         <div class="chart-wrap">
@@ -2632,7 +2716,7 @@ async function runCalculation() {
         <tbody>${rows}</tbody>
       </table>
     `;
-    renderProjectionChart(data.schedule);
+    renderProjectionChart(data.schedule, data.inflation || null);
   } catch (e) {
     toast("Ошибка расчёта: " + e.message);
   }
@@ -3168,6 +3252,7 @@ async function loadBudget() {
 function renderBudget() {
   renderBudgetMonthLabel();
   renderBudgetSummary();
+  renderBudgetSafe();
   renderBudgetTransactions();
   renderBudgetLimits();
   renderBudgetCategoriesList();
@@ -3220,6 +3305,7 @@ function setBudgetView(view) {
 function shiftBudgetMonth(delta) {
   budgetMonth = shiftMonthKey(budgetMonth, delta);
   closeBudgetForm();
+  scrollTopSafe();
   loadBudget();
 }
 
@@ -3256,6 +3342,39 @@ function renderBudgetSummary() {
       <div class="row"><span>Дней учтено</span><span>${s.days_counted ?? 0} из ${s.days_in_month ?? 0}</span></div>
     </div>
   `;
+}
+
+/** «Можно потратить сегодня» по лимитам (как в популярных финтех-приложениях). */
+function renderBudgetSafe() {
+  const el = document.getElementById("budget-safe");
+  if (!el) return;
+  const s = budgetData && budgetData.safe_to_spend;
+  if (!s || !s.has_limits) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  el.hidden = false;
+  const remaining = Number(s.remaining) || 0;
+  if (s.over) {
+    el.innerHTML = `<div class="safe-line"><b>Лимиты превышены</b> на ${fmtMoney(
+      Math.abs(remaining)
+    )} <span class="muted-small">— потрачено ${fmtMoney(s.total_spent)} из ${fmtMoney(
+      s.total_limit
+    )}</span></div>`;
+    return;
+  }
+  if (s.is_current && s.per_day !== null) {
+    el.innerHTML = `<div class="safe-line">Можно потратить сегодня: <b class="positive">${fmtMoney(
+      s.per_day
+    )}</b> <span class="muted-small">— осталось по лимитам ${fmtMoney(remaining)} на ${
+      s.days_left
+    } дн.</span></div>`;
+  } else {
+    el.innerHTML = `<div class="safe-line">Осталось по лимитам: <b>${fmtMoney(
+      remaining
+    )}</b> <span class="muted-small">из ${fmtMoney(s.total_limit)}</span></div>`;
+  }
 }
 
 // --- Форма операции ---
@@ -3392,6 +3511,8 @@ function openBudgetForm(type, tx = null) {
   document.getElementById("budget-tx-submit").textContent = tx ? "Сохранить" : "Добавить";
   document.getElementById("budget-tx-cancel").hidden = false;
   document.getElementById("budget-tx-delete").hidden = !tx;
+  const dupBtn = document.getElementById("budget-tx-duplicate");
+  if (dupBtn) dupBtn.hidden = !tx;
   renderBudgetTxSource(tx);
   modal.hidden = false;
   document.body.classList.add("modal-open");
@@ -3502,6 +3623,48 @@ async function deleteBudgetTransaction() {
   } finally {
     if (btn) btn.disabled = false;
   }
+}
+
+/**
+ * Подсказка категории по описанию (как в популярных финтех-приложениях):
+ * правила импорта выписок разбирают текст и подбирают категорию, если
+ * пользователь ещё не выбрал её сам.
+ */
+function suggestBudgetCategoryFromNote(note) {
+  const text = String(note || "").trim();
+  if (!text || !budgetData) return 0;
+  const dir = budgetFormType === "income" ? "in" : "out";
+  const cats = budgetData.categories || [];
+  let rule = null;
+  try {
+    rule = classifyOperation({ direction: dir, note: text }, {});
+  } catch (e) {
+    rule = null;
+  }
+  if (!rule || rule === "own_transfer" || rule === "cash" || rule === "transfer") return 0;
+  const id = Number(defaultCategoryId(rule, dir, cats) || 0);
+  if (!id) return 0;
+  const cat = cats.find((c) => Number(c.id) === id);
+  if (!cat || cat.archived || cat.kind !== budgetFormType) return 0;
+  if (cat.name === "Другое") return 0;
+  return id;
+}
+
+/** Дублировать операцию: та же сумма/категория/комментарий, дата — сегодня. */
+function duplicateBudgetTransaction() {
+  if (!budgetEditingId) return;
+  const type = budgetFormType;
+  const catId = budgetFormCategoryId;
+  const amount = document.getElementById("budget-tx-amount").value;
+  const note = document.getElementById("budget-tx-note").value;
+  closeBudgetForm();
+  openBudgetForm(type, null);
+  document.getElementById("budget-tx-amount").value = amount;
+  document.getElementById("budget-tx-date").value =
+    budgetMonth === currentMonthKey() ? todayStr() : `${budgetMonth}-01`;
+  document.getElementById("budget-tx-note").value = note;
+  setBudgetFormType(type, catId);
+  toast("Копия операции — проверьте дату и сумму");
 }
 
 // --- Свайп по операции: влево открывает «Удалить», сильный свайп удаляет сразу ---
@@ -4560,9 +4723,292 @@ function renderBrokerTradesMore() {
   }
 }
 
+// ---------- Кэшбэк по картам разных банков ----------
+
+let cashbackMonth = todayStr().slice(0, 7);
+let cashbackBanks = [];
+let cashbackSavedAt = null;
+let cashbackSaveTimer = null;
+let cashbackCategoryNames = [];
+
+async function loadCashback() {
+  if (!document.getElementById("cashback-banks")) return;
+  try {
+    const [data, cats] = await Promise.all([
+      api(`/api/cashback?month=${encodeURIComponent(cashbackMonth)}`),
+      api("/api/budget/categories").catch(() => []),
+    ]);
+    cashbackBanks = Array.isArray(data.banks) ? data.banks : [];
+    cashbackSavedAt = null;
+    cashbackCategoryNames = (Array.isArray(cats) ? cats : []).map((c) => c.name).filter(Boolean);
+  } catch (e) {
+    cashbackBanks = [];
+    toast("Ошибка загрузки кэшбэка: " + e.message);
+  }
+  renderCashback();
+}
+
+/** Лучшая карта для каждой категории: категория → банк с максимальным кэшбэком. */
+function cashbackBestList() {
+  const byCat = new Map();
+  for (const b of cashbackBanks || []) {
+    for (const it of b.items || []) {
+      const key = String(it.category || "").trim();
+      if (!key) continue;
+      const pct = Number(it.percent) || 0;
+      const entry = {
+        percent: pct,
+        bank: b.name || "Банк",
+        limit:
+          it.limit === null || it.limit === undefined || it.limit === "" ? null : Number(it.limit),
+        note: it.note || "",
+      };
+      const prev = byCat.get(key);
+      if (!prev || pct > prev.percent) byCat.set(key, entry);
+      else if (pct === prev.percent) {
+        if (!prev.more) prev.more = [];
+        if (!prev.more.some((m) => m.bank === entry.bank)) prev.more.push(entry);
+      }
+    }
+  }
+  return [...byCat.entries()]
+    .map(([category, best]) => ({ category, ...best }))
+    .sort((a, b) => b.percent - a.percent || a.category.localeCompare(b.category, "ru"));
+}
+
+function renderCashbackBest() {
+  const el = document.getElementById("cashback-best");
+  if (!el) return;
+  const best = cashbackBestList();
+  const title = `Чем платить · ${escapeHtml(fmtMonthTitle(cashbackMonth))}`;
+  if (!best.length) {
+    el.innerHTML = `<h3>${title}</h3><div class="muted-small">Пока нет категорий — добавьте банк и его категории кэшбэка на этот месяц, и здесь появится подсказка, какой картой платить.</div>`;
+    return;
+  }
+  el.innerHTML =
+    `<h3>${title}</h3>` +
+    best
+      .map((b) => {
+        const banks = [b.bank, ...(b.more || []).map((m) => m.bank)].join(" / ");
+        const limit = b.limit ? ` · лимит ${fmtMoney(b.limit)}` : "";
+        return `<div class="cb-best-row">
+          <span class="cb-best-cat">${escapeHtml(b.category)}</span>
+          <span class="cb-best-info"><b class="positive">${fmtPct(b.percent)}</b> · ${escapeHtml(
+            banks
+          )}${limit}</span>
+        </div>`;
+      })
+      .join("");
+}
+
+/** Отложенное сохранение программ кэшбэка (после каждого ввода). */
+function scheduleCashbackSave() {
+  clearTimeout(cashbackSaveTimer);
+  const st = document.getElementById("cashback-status");
+  if (st) st.textContent = "Сохранение…";
+  cashbackSaveTimer = setTimeout(saveCashbackNow, 500);
+}
+
+async function saveCashbackNow() {
+  try {
+    const res = await api("/api/cashback", {
+      method: "POST",
+      body: JSON.stringify({ month: cashbackMonth, banks: cashbackBanks }),
+    });
+    cashbackSavedAt = res.saved_at || new Date().toISOString();
+    const st = document.getElementById("cashback-status");
+    if (st) st.textContent = `Сохранено ${fmtDateTime(cashbackSavedAt)}`;
+  } catch (e) {
+    toast("Ошибка сохранения кэшбэка: " + e.message);
+  }
+}
+
+function renderCashback() {
+  const label = document.getElementById("cashback-month-label");
+  if (label) label.textContent = fmtMonthTitle(cashbackMonth);
+  renderCashbackBest();
+
+  const dl = document.getElementById("cashback-categories");
+  if (dl) {
+    const names = new Set(cashbackCategoryNames);
+    for (const b of cashbackBanks || []) {
+      for (const it of b.items || []) if (it.category) names.add(String(it.category).trim());
+    }
+    dl.innerHTML = [...names]
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b, "ru"))
+      .map((n) => `<option value="${escapeHtml(n)}"></option>`)
+      .join("");
+  }
+
+  const banksEl = document.getElementById("cashback-banks");
+  if (banksEl) {
+    if (!cashbackBanks.length) {
+      banksEl.innerHTML =
+        '<div class="card"><div class="muted-small">Банков пока нет — нажмите «+ Банк» и внесите категории кэшбэка на этот месяц.</div></div>';
+    } else {
+      banksEl.innerHTML = cashbackBanks
+        .map(
+          (bank, bi) => `
+        <div class="card cb-bank">
+          <div class="cb-bank-head">
+            <input class="cb-bank-name" data-cb-bank-name="${bi}" value="${escapeHtml(
+              bank.name || ""
+            )}" placeholder="Банк / карта" maxlength="60" autocomplete="off" />
+            <button type="button" class="link-btn danger-link" data-cb-bank-remove="${bi}">Удалить</button>
+          </div>
+          <div class="cb-items">
+            ${(bank.items || [])
+              .map(
+                (it, ii) => `
+              <div class="cb-item">
+                <input class="cb-cat" data-cb-cat="${bi}:${ii}" list="cashback-categories" value="${escapeHtml(
+                  it.category || ""
+                )}" placeholder="Категория" autocomplete="off" />
+                <input class="cb-pct" type="number" inputmode="decimal" step="0.1" min="0" max="100" data-cb-pct="${bi}:${ii}" value="${
+                  it.percent === null || it.percent === undefined ? "" : it.percent
+                }" placeholder="%" />
+                <input class="cb-limit" type="number" inputmode="decimal" step="100" min="0" data-cb-limit="${bi}:${ii}" value="${
+                  it.limit === null || it.limit === undefined ? "" : it.limit
+                }" placeholder="лимит ₽" />
+                <button type="button" class="cb-del" data-cb-item-remove="${bi}:${ii}" aria-label="Убрать категорию">✕</button>
+              </div>`
+              )
+              .join("")}
+          </div>
+          <button type="button" class="link-btn" data-cb-item-add="${bi}">+ категория</button>
+        </div>`
+        )
+        .join("");
+    }
+  }
+  const st = document.getElementById("cashback-status");
+  if (st) st.textContent = cashbackSavedAt ? `Сохранено ${fmtDateTime(cashbackSavedAt)}` : "";
+}
+
+function initCashback() {
+  const prev = document.getElementById("cashback-prev-month");
+  if (prev) {
+    prev.addEventListener("click", () => {
+      cashbackMonth = shiftMonthKey(cashbackMonth, -1);
+      cashbackSavedAt = null;
+      loadCashback();
+    });
+  }
+  const next = document.getElementById("cashback-next-month");
+  if (next) {
+    next.addEventListener("click", () => {
+      cashbackMonth = shiftMonthKey(cashbackMonth, 1);
+      cashbackSavedAt = null;
+      loadCashback();
+    });
+  }
+  const addBank = document.getElementById("cashback-add-bank");
+  if (addBank) {
+    addBank.addEventListener("click", () => {
+      cashbackBanks.push({
+        id: `b-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        name: "",
+        items: [{ id: `i-${Date.now().toString(36)}`, category: "", percent: 0, limit: null, note: "" }],
+      });
+      renderCashback();
+      const inputs = document.querySelectorAll("#cashback-banks .cb-bank-name");
+      const last = inputs[inputs.length - 1];
+      if (last) last.focus();
+    });
+  }
+  const copyPrev = document.getElementById("cashback-copy-prev");
+  if (copyPrev) {
+    copyPrev.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/cashback/copy", {
+          method: "POST",
+          body: JSON.stringify({ to: cashbackMonth }),
+        });
+        if (!res.copied) {
+          toast("В прошлом месяце программ нет");
+          return;
+        }
+        toast(`Скопировано банков: ${res.copied}`);
+        await loadCashback();
+      } catch (e) {
+        toast("Ошибка: " + e.message);
+      }
+    });
+  }
+  const list = document.getElementById("cashback-banks");
+  if (list) {
+    list.addEventListener("input", (e) => {
+      const t = e.target;
+      if (!t || !t.dataset) return;
+      if (t.dataset.cbBankName !== undefined) {
+        const bank = cashbackBanks[Number(t.dataset.cbBankName)];
+        if (!bank) return;
+        bank.name = t.value;
+        renderCashbackBest();
+        scheduleCashbackSave();
+        return;
+      }
+      const pair =
+        t.dataset.cbCat !== undefined
+          ? t.dataset.cbCat
+          : t.dataset.cbPct !== undefined
+          ? t.dataset.cbPct
+          : t.dataset.cbLimit !== undefined
+          ? t.dataset.cbLimit
+          : null;
+      if (pair) {
+        const [bi, ii] = String(pair).split(":").map(Number);
+        const item =
+          cashbackBanks[bi] && cashbackBanks[bi].items ? cashbackBanks[bi].items[ii] : null;
+        if (!item) return;
+        if (t.dataset.cbCat !== undefined) item.category = t.value;
+        else if (t.dataset.cbPct !== undefined) item.percent = t.value === "" ? 0 : Number(t.value);
+        else item.limit = t.value === "" ? null : Number(t.value);
+        renderCashbackBest();
+        scheduleCashbackSave();
+      }
+    });
+    list.addEventListener("click", (e) => {
+      const addItem = e.target.closest("[data-cb-item-add]");
+      if (addItem) {
+        const bi = Number(addItem.dataset.cbItemAdd);
+        const bank = cashbackBanks[bi];
+        if (!bank) return;
+        if (!Array.isArray(bank.items)) bank.items = [];
+        bank.items.push({
+          id: `i-${Date.now().toString(36)}`,
+          category: "",
+          percent: 0,
+          limit: null,
+          note: "",
+        });
+        renderCashback();
+        return;
+      }
+      const delItem = e.target.closest("[data-cb-item-remove]");
+      if (delItem) {
+        const [bi, ii] = String(delItem.dataset.cbItemRemove).split(":").map(Number);
+        const bank = cashbackBanks[bi];
+        if (!bank || !Array.isArray(bank.items)) return;
+        bank.items.splice(ii, 1);
+        renderCashback();
+        scheduleCashbackSave();
+        return;
+      }
+      const delBank = e.target.closest("[data-cb-bank-remove]");
+      if (delBank) {
+        cashbackBanks.splice(Number(delBank.dataset.cbBankRemove), 1);
+        renderCashback();
+        scheduleCashbackSave();
+      }
+    });
+  }
+}
+
 // ---------- Свайпы: смена месяца в «Бюджете» и переключение вкладок ----------
 
-const TAB_ORDER = ["dashboard", "instruments", "savings", "budget", "calendar", "calculator", "settings"];
+const TAB_ORDER = ["dashboard", "instruments", "savings", "budget", "cashback", "calendar", "calculator", "settings"];
 
 function currentTabName() {
   const btn = document.querySelector(".tabs button.active");
@@ -4679,6 +5125,19 @@ function initBudget() {
   if (cancel) cancel.addEventListener("click", closeBudgetForm);
   const del = document.getElementById("budget-tx-delete");
   if (del) del.addEventListener("click", deleteBudgetTransaction);
+  const dup = document.getElementById("budget-tx-duplicate");
+  if (dup) dup.addEventListener("click", duplicateBudgetTransaction);
+  // Автоподсказка категории по комментарию (если категория ещё не выбрана)
+  const noteInput = document.getElementById("budget-tx-note");
+  if (noteInput) {
+    noteInput.addEventListener("change", () => {
+      if (budgetFormCategoryId) return;
+      const id = suggestBudgetCategoryFromNote(noteInput.value);
+      if (!id) return;
+      budgetFormCategoryId = id;
+      renderBudgetCategoryPicker();
+    });
+  }
 
   const search = document.getElementById("budget-search");
   if (search) {
@@ -5452,6 +5911,7 @@ initInstTypeFilter();
 initSavings();
 initBudget();
 initCalendar();
+initCashback();
 initStatements();
 initSwipeNav();
 
@@ -5476,7 +5936,7 @@ ready.finally(() => {
 });
 
 // Deep-link: /?tab=instruments открывает нужную вкладку
-const requestedTab = new URLSearchParams(location.search).get("tab");
+const requestedTab = new URLSearchParams(location.search).get("tab") || loadLastTab();
 if (requestedTab) activateTab(requestedTab);
 
 if ("serviceWorker" in navigator && !isLocalMode()) {

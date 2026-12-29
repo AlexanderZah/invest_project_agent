@@ -201,7 +201,10 @@ async function upsertPosition(accountPk, instrumentPk, pos) {
   const qty = toNumber(pos.quantity);
   const avg = toNumber(pos.averagePositionPrice);
   const currentPrice = toNumber(pos.currentPrice);
-  const currentValue = toNumber(pos.currentNkd) + qty * currentPrice;
+  // Т-Инвестиции отдают НКД (currentNkd) на одну бумагу — в стоимости позиции
+  // он умножается на количество, иначе по облигациям стоимость занижается
+  // почти на весь НКД (как и было: прибавляли НКД одной бумаги).
+  const currentValue = (currentPrice + toNumber(pos.currentNkd)) * qty;
   const currency = pos.currency || "RUB";
 
   const rows = await db.getByIndex("positions", "account_id", accountPk);

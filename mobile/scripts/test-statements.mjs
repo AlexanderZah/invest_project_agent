@@ -1798,4 +1798,108 @@ assert.ok(janRestored.transactions.some((t) => t.source === "sber" && t.time));
   );
 }
 
+// ---------- «Можно потратить», инфляция в калькуляторе, кэшбэк ----------
+{
+  // «Можно потратить» по лимитам (месяц в прошлом — без расчёта «в день»)
+  const octCats = (await req("/api/budget?month=2026-10")).categories;
+  const catFood = octCats.find((c) => c.kind === "expense" && c.name === "Продукты");
+  const limitTx = await req("/api/budget/transactions", {
+    method: "POST",
+    body: JSON.stringify({
+      type: "expense",
+      amount: 700,
+      date: "2026-10-10",
+      category_id: catFood.id,
+      note: "тест лимитов",
+    }),
+  });
+  assert.ok(limitTx.id);
+  await req("/api/budget/limits", {
+    method: "POST",
+    body: JSON.stringify({ category_id: catFood.id, monthly_amount: 1000 }),
+  });
+  const oct = await req("/api/budget?month=2026-10");
+  assert.equal(oct.safe_to_spend.has_limits, true);
+  assert.equal(oct.safe_to_spend.total_limit, "1000.00");
+  assert.equal(oct.safe_to_spend.total_spent, "700.00");
+  assert.equal(oct.safe_to_spend.remaining, "300.00");
+  assert.equal(oct.safe_to_spend.over, false);
+  assert.equal(oct.safe_to_spend.is_current, false, "прошлый месяц — без расчёта на день");
+  assert.equal(oct.safe_to_spend.per_day, null);
+
+  // Калькулятор: инфляция отдельным блоком, базовый прогноз не меняется
+  const projNo = await req("/api/analytics/project-capital", {
+    method: "POST",
+    body: JSON.stringify({ years: 2, monthly_contribution: 1000, annual_rate_pct: 10 }),
+  });
+  assert.equal(projNo.inflation, undefined);
+  const projInf = await req("/api/analytics/project-capital", {
+    method: "POST",
+    body: JSON.stringify({
+      years: 2,
+      monthly_contribution: 1000,
+      annual_rate_pct: 10,
+      inflation_pct: 5,
+    }),
+  });
+  assert.ok(projInf.inflation, "блок инфляции добавлен");
+  assert.equal(projInf.inflation.pct, "5.00");
+  assert.equal(
+    projInf.inflation.real_future_value,
+    (Number(projInf.schedule[1].end) / (1.05 * 1.05)).toFixed(2)
+  );
+  assert.equal(projInf.future_value, projNo.future_value, "базовый прогноз не изменился");
+
+  // Пополнения за последние 12 месяцев в contribution-stats
+  const cstats = await req("/api/analytics/contribution-stats");
+  assert.ok(cstats.trailing && typeof cstats.trailing.avg_monthly === "string");
+  assert.equal(cstats.trailing.months, 12);
+
+  // Кэшбэк: сохранение, чтение, копирование на следующий месяц
+  const cbEmpty = await req("/api/cashback?month=2026-09");
+  assert.equal(cbEmpty.month, "2026-09");
+  assert.deepEqual(cbEmpty.banks, []);
+  const cbSaved = await req("/api/cashback", {
+    method: "POST",
+    body: JSON.stringify({
+      month: "2026-09",
+      banks: [
+        {
+          name: "Т-Банк",
+          items: [
+            { category: "Продукты", percent: 5, limit: 3000 },
+            { category: "Такси", percent: 3 },
+            { category: "" },
+          ],
+        },
+        {
+          name: "Сбер",
+          items: [
+            { category: "Продукты", percent: 5 },
+            { category: "Аптеки", percent: 10 },
+          ],
+        },
+      ],
+    }),
+  });
+  assert.equal(cbSaved.banks.length, 2);
+  assert.equal(cbSaved.banks[0].items.length, 2, "пустая категория отброшена");
+  assert.equal(cbSaved.banks[0].items[0].limit, 3000);
+  const cbRead = await req("/api/cashback?month=2026-09");
+  assert.equal(cbRead.banks[0].name, "Т-Банк");
+  const cbCopy = await req("/api/cashback/copy", {
+    method: "POST",
+    body: JSON.stringify({ to: "2026-10" }),
+  });
+  assert.equal(cbCopy.copied, 2);
+  const cbOct = await req("/api/cashback?month=2026-10");
+  assert.equal(cbOct.banks.length, 2);
+  assert.equal(cbOct.banks[1].items[1].category, "Аптеки");
+  const cbNone = await req("/api/cashback/copy", {
+    method: "POST",
+    body: JSON.stringify({ to: "2027-01" }),
+  });
+  assert.equal(cbNone.copied, 0, "в прошлом месяце программ нет");
+}
+
 console.log("[test-statements] OK: PDF-экстрактор, 7 форматов выписок, сверка переводов, импорт, дедупликация, отмена");

@@ -1,6 +1,6 @@
 {
   "name": "divcash-mobile",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "private": true,
   "description": "ДивКэш — локальное Android-приложение (Capacitor) поверх фронтенда в ../frontend",
   "scripts": {

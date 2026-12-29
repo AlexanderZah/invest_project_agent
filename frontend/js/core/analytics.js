@@ -157,6 +157,35 @@ export function computeContributionStats(store, accountId = null, today = todayS
   };
 }
 
+/**
+ * Пополнения за последние 12 месяцев: «ежемесячное пополнение» для калькулятора —
+ * среднее берём по свежей истории (total / 12), а не за всё время.
+ */
+export function computeTrailingContributions(store, accountId = null, today = todayStr()) {
+  const from = addDays(today, -365);
+  let total = 0;
+  let count = 0;
+  let firstDate = null;
+  let lastDate = null;
+  for (const t of store.trades) {
+    if (t.trade_type !== "deposit") continue;
+    if (!isSameAccount(t.account_id, accountId)) continue;
+    if (!t.executed_date || t.executed_date < from || t.executed_date > today) continue;
+    total += Number(t.amount) || 0;
+    count += 1;
+    if (!firstDate || t.executed_date < firstDate) firstDate = t.executed_date;
+    if (!lastDate || t.executed_date > lastDate) lastDate = t.executed_date;
+  }
+  return {
+    count,
+    total: q(total, 2),
+    avg_monthly: q(total / 12, 2),
+    months: 12,
+    first_date: firstDate,
+    last_date: lastDate,
+  };
+}
+
 // ============================================================
 //  XIRR
 // ============================================================
@@ -797,9 +826,17 @@ export function projectCapital(
   let contributionSource = "manual";
   let pmt = monthlyContribution;
   if (pmt === null || pmt === undefined) {
-    const stats = computeContributionStats(store, accountId, today);
-    pmt = Number(stats.avg_monthly);
-    contributionSource = "auto_avg";
+    // Среднее за последние 12 месяцев; если свежих пополнений нет —
+    // запасной вариант: среднее за всю историю.
+    const trailing = computeTrailingContributions(store, accountId, today);
+    if (trailing.count > 0) {
+      pmt = Number(trailing.avg_monthly);
+      contributionSource = "auto_trailing";
+    } else {
+      const stats = computeContributionStats(store, accountId, today);
+      pmt = Number(stats.avg_monthly);
+      contributionSource = "auto_avg";
+    }
   }
   pmt = Number(pmt) || 0;
 
@@ -1499,3 +1536,42 @@ export function computePortfolioHistory(store, accountId = null, days = 90, toda
   return { series, days };
 }
 
+
+// ============================================================
+//  ИНФЛЯЦИЯ (для калькулятора капитала)
+// ============================================================
+
+/**
+ * Пересчёт прогноза капитала в сегодняшние деньги с учётом инфляции.
+ * Не входит в golden-эталон: локальный API добавляет результат к ответу
+ * /api/analytics/project-capital, если передан inflation_pct > 0.
+ * @param {object} projection результат projectCapital()
+ * @param {number} inflationPct годовая инфляция, %
+ */
+export function applyInflation(projection, inflationPct) {
+  const pct = Number(inflationPct);
+  if (!projection || !Number.isFinite(pct) || pct <= 0) return null;
+  const base = 1 + pct / 100;
+  const schedule = projection.schedule || [];
+  const rows = schedule.map((r) => {
+    const year = Number(r.year) || 1;
+    return {
+      year,
+      real_end: q(Number(r.end) / Math.pow(base, year), 2),
+      real_interest: q(Number(r.interest) / Math.pow(base, year), 2),
+    };
+  });
+  const future = Number(projection.future_value) || 0;
+  const realFuture = rows.length ? Number(rows[rows.length - 1].real_end) : 0;
+  const contributions = Number(projection.total_contributions) || 0;
+  const effective = Number(projection.effective_yield_pct) || 0;
+  const realYield = ((1 + effective / 100) / base - 1) * 100;
+  return {
+    pct: q(pct, 2),
+    real_future_value: q(realFuture, 2),
+    inflation_loss: q(future - realFuture, 2),
+    real_gain: q(realFuture - contributions, 2),
+    real_yield_pct: q(realYield, 2),
+    rows,
+  };
+}

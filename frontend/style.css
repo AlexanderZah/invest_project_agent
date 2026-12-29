@@ -1585,3 +1585,68 @@ body.modal-open { overflow: hidden; }
 .cal-cell.cal-empty:hover { background: transparent; }
 .cal-cell.cal-has.cal-declared:hover { background: rgba(34, 197, 94, 0.12); }
 .cal-cell.cal-has.cal-forecast:hover { background: rgba(234, 179, 8, 0.1); }
+
+/* ---------- Бюджет: «Можно потратить сегодня» ---------- */
+
+.safe-card {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.06);
+}
+.safe-line { font-size: 14px; line-height: 1.45; }
+
+/* ---------- Калькулятор: линия «с инфляцией» ---------- */
+
+.chart-line-real {
+  fill: none;
+  stroke: var(--invest);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* ---------- Кэшбэк по картам ---------- */
+
+.cashback-best { margin-bottom: 12px; }
+.cb-best-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.cb-best-row:last-child { border-bottom: none; }
+.cb-best-cat { min-width: 0; overflow-wrap: anywhere; }
+.cb-best-info { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.cashback-actions { margin-bottom: 10px; }
+.cashback-actions button { flex: 1 1 160px; }
+
+.cb-bank { margin-bottom: 10px; }
+.cb-bank-head { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.cb-bank-name { flex: 1 1 auto; min-width: 0; font-weight: 600; }
+.cb-items { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+.cb-item {
+  display: grid;
+  grid-template-columns: 1fr 76px 104px 32px;
+  gap: 6px;
+  align-items: center;
+}
+.cb-cat, .cb-pct, .cb-limit { width: 100%; min-width: 0; }
+.cb-pct { text-align: right; }
+.cb-del {
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: var(--red);
+  font-size: 15px;
+}
+.cb-bank .link-btn { color: var(--accent); }
+
+@media (max-width: 640px) {
+  .cb-item { grid-template-columns: 1fr 64px 92px 30px; gap: 4px; }
+}

@@ -1,7 +1,7 @@
 {
  "app": "divcash-fixture",
  "version": 1,
- "exported_at": "2026-12-28T20:50:43.715Z",
+ "exported_at": "2026-12-29T19:56:24.286Z",
  "today": "2026-12-27",
  "data": {
   "accounts": [
@@ -2526,10 +2526,10 @@
      "annual_rate_pct": "8.8794",
      "rate_source": "forward_yield",
      "years": 10,
-     "monthly_contribution": "6594.79",
-     "contribution_source": "auto_avg",
-     "future_value": "1422220.69",
-     "total_contributions": "791374.80",
+     "monthly_contribution": "2500.00",
+     "contribution_source": "auto_trailing",
+     "future_value": "644458.79",
+     "total_contributions": "300000.00",
      "compounding": "schedule",
      "payments_per_year": 5,
      "payment_dates_per_year": 5,
@@ -2544,72 +2544,72 @@
       {
        "year": 1,
        "start": "70365.00",
-       "interest": "9009.93",
-       "contribution": "79137.48",
-       "end": "158512.41"
+       "interest": "7433.64",
+       "contribution": "30000.00",
+       "end": "107798.64"
       },
       {
        "year": 2,
-       "start": "158512.41",
-       "interest": "17116.59",
-       "contribution": "79137.48",
-       "end": "254766.47"
+       "start": "107798.64",
+       "interest": "10876.30",
+       "contribution": "30000.00",
+       "end": "148674.94"
       },
       {
        "year": 3,
-       "start": "254766.47",
-       "interest": "25968.80",
-       "contribution": "79137.48",
-       "end": "359872.75"
+       "start": "148674.94",
+       "interest": "14635.58",
+       "contribution": "30000.00",
+       "end": "193310.52"
       },
       {
        "year": 4,
-       "start": "359872.75",
-       "interest": "35635.12",
-       "contribution": "79137.48",
-       "end": "474645.35"
+       "start": "193310.52",
+       "interest": "18740.58",
+       "contribution": "30000.00",
+       "end": "242051.10"
       },
       {
        "year": 5,
-       "start": "474645.35",
-       "interest": "46190.42",
-       "contribution": "79137.48",
-       "end": "599973.25"
+       "start": "242051.10",
+       "interest": "23223.11",
+       "contribution": "30000.00",
+       "end": "295274.22"
       },
       {
        "year": 6,
-       "start": "599973.25",
-       "interest": "57716.47",
-       "contribution": "79137.48",
-       "end": "736827.19"
+       "start": "295274.22",
+       "interest": "28117.89",
+       "contribution": "30000.00",
+       "end": "353392.11"
       },
       {
        "year": 7,
-       "start": "736827.19",
-       "interest": "70302.53",
-       "contribution": "79137.48",
-       "end": "886267.20"
+       "start": "353392.11",
+       "interest": "33462.82",
+       "contribution": "30000.00",
+       "end": "416854.93"
       },
       {
        "year": 8,
-       "start": "886267.20",
-       "interest": "84046.10",
-       "contribution": "79137.48",
-       "end": "1049450.78"
+       "start": "416854.93",
+       "interest": "39299.32",
+       "contribution": "30000.00",
+       "end": "486154.25"
       },
       {
        "year": 9,
-       "start": "1049450.78",
-       "interest": "99053.62",
-       "contribution": "79137.48",
-       "end": "1227641.88"
+       "start": "486154.25",
+       "interest": "45672.58",
+       "contribution": "30000.00",
+       "end": "561826.83"
       },
       {
        "year": 10,
-       "start": "1227641.88",
-       "interest": "115441.34",
-       "contribution": "79137.48",
-       "end": "1422220.69"
+       "start": "561826.83",
+       "interest": "52631.96",
+       "contribution": "30000.00",
+       "end": "644458.79"
       }
      ]
     },
@@ -2618,10 +2618,10 @@
      "annual_rate_pct": "7.9531",
      "rate_source": "forward_yield",
      "years": 10,
-     "monthly_contribution": "14349.11",
-     "contribution_source": "auto_avg",
-     "future_value": "2918634.36",
-     "total_contributions": "1721893.20",
+     "monthly_contribution": "2500.00",
+     "contribution_source": "auto_trailing",
+     "future_value": "790246.93",
+     "total_contributions": "300000.00",
      "compounding": "schedule",
      "payments_per_year": 8,
      "payment_dates_per_year": 5,
@@ -2636,72 +2636,72 @@
       {
        "year": 1,
        "start": "155070.00",
-       "interest": "16731.15",
-       "contribution": "172189.32",
-       "end": "343990.47"
+       "interest": "13421.43",
+       "contribution": "30000.00",
+       "end": "198491.43"
       },
       {
        "year": 2,
-       "start": "343990.47",
-       "interest": "32231.63",
-       "contribution": "172189.32",
-       "end": "548411.41"
+       "start": "198491.43",
+       "interest": "16984.06",
+       "contribution": "30000.00",
+       "end": "245475.49"
       },
       {
        "year": 3,
-       "start": "548411.41",
-       "interest": "49003.88",
-       "contribution": "172189.32",
-       "end": "769604.61"
+       "start": "245475.49",
+       "interest": "20838.99",
+       "contribution": "30000.00",
+       "end": "296314.48"
       },
       {
        "year": 4,
-       "start": "769604.61",
-       "interest": "67152.26",
-       "contribution": "172189.32",
-       "end": "1008946.20"
+       "start": "296314.48",
+       "interest": "25010.21",
+       "contribution": "30000.00",
+       "end": "351324.69"
       },
       {
        "year": 5,
-       "start": "1008946.20",
-       "interest": "86789.67",
-       "contribution": "172189.32",
-       "end": "1267925.19"
+       "start": "351324.69",
+       "interest": "29523.67",
+       "contribution": "30000.00",
+       "end": "410848.35"
       },
       {
        "year": 6,
-       "start": "1267925.19",
-       "interest": "108038.29",
-       "contribution": "172189.32",
-       "end": "1548152.80"
+       "start": "410848.35",
+       "interest": "34407.44",
+       "contribution": "30000.00",
+       "end": "475255.79"
       },
       {
        "year": 7,
-       "start": "1548152.80",
-       "interest": "131030.30",
-       "contribution": "172189.32",
-       "end": "1851372.42"
+       "start": "475255.79",
+       "interest": "39691.92",
+       "contribution": "30000.00",
+       "end": "544947.72"
       },
       {
        "year": 8,
-       "start": "1851372.42",
-       "interest": "155908.76",
-       "contribution": "172189.32",
-       "end": "2179470.50"
+       "start": "544947.72",
+       "interest": "45409.98",
+       "contribution": "30000.00",
+       "end": "620357.69"
       },
       {
        "year": 9,
-       "start": "2179470.50",
-       "interest": "182828.43",
-       "contribution": "172189.32",
-       "end": "2534488.24"
+       "start": "620357.69",
+       "interest": "51597.19",
+       "contribution": "30000.00",
+       "end": "701954.88"
       },
       {
        "year": 10,
-       "start": "2534488.24",
-       "interest": "211956.80",
-       "contribution": "172189.32",
-       "end": "2918634.36"
+       "start": "701954.88",
+       "interest": "58292.05",
+       "contribution": "30000.00",
+       "end": "790246.93"
       }
      ]
     }

@@ -20,6 +20,7 @@ import {
   computeMonthSummary,
   computeMonthlyTrend,
   computePeriodCategories,
+  computeSafeToSpend,
   countCategoryUsage,
   investmentCategoryIds,
   monthOf,
@@ -30,12 +31,14 @@ import {
   validateBudgetTransaction,
 } from "./budget.js";
 import {
+  applyInflation,
   computeContributionStats,
   computeDashboardMetrics,
   computeForwardYield,
   computePaymentCalendar,
   computePortfolioHistory,
   computePortfolioXirr,
+  computeTrailingContributions,
   computeTrailingIncomeAverage,
   listInstrumentsDetailed,
   listInstrumentsGrouped,
@@ -480,6 +483,7 @@ async function budgetMonth(month) {
       );
     });
 
+  const progress = computeBudgetProgress(transactions, limits, key);
   return {
     month: key,
     today,
@@ -489,7 +493,8 @@ async function budgetMonth(month) {
     limits: limitsSorted,
     transactions: monthTx,
     summary: computeMonthSummary(transactions, key, { today, investmentIds }),
-    progress: computeBudgetProgress(transactions, limits, key),
+    progress,
+    safe_to_spend: computeSafeToSpend(progress, key, today),
     has_data: transactions.length > 0,
   };
 }
@@ -699,6 +704,74 @@ async function budgetReports(months, month) {
   };
 }
 
+// ---------- Кэшбэк по картам разных банков (ручной учёт программ) ----------
+
+const CASHBACK_KEY = "cashback_programs";
+
+function sanitizeCashbackBanks(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  const out = [];
+  let bankNo = 0;
+  for (const b of list) {
+    if (!b || typeof b !== "object") continue;
+    bankNo += 1;
+    const items = [];
+    let itemNo = 0;
+    for (const it of Array.isArray(b.items) ? b.items : []) {
+      if (!it || typeof it !== "object") continue;
+      const category = String(it.category ?? "").trim().slice(0, 60);
+      const percent = Number(it.percent);
+      const limit = Number(it.limit);
+      if (!category) continue;
+      itemNo += 1;
+      items.push({
+        id: String(it.id || `i${itemNo}`),
+        category,
+        percent: Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0,
+        limit: Number.isFinite(limit) && limit > 0 ? Math.round(limit * 100) / 100 : null,
+        note: String(it.note ?? "").trim().slice(0, 120),
+      });
+    }
+    out.push({
+      id: String(b.id || `b${bankNo}`),
+      name: String(b.name ?? "").trim().slice(0, 60) || `Банк ${bankNo}`,
+      items,
+    });
+  }
+  return out;
+}
+
+async function cashbackMonth(month) {
+  const key = normalizeMonth(month) || monthOf(todayStr());
+  const all = await db.getMeta(CASHBACK_KEY, {});
+  const map = all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  return { month: key, banks: Array.isArray(map[key]) ? map[key] : [] };
+}
+
+async function saveCashback(body) {
+  const month = normalizeMonth(body && body.month) || monthOf(todayStr());
+  const banks = sanitizeCashbackBanks(body && body.banks);
+  const all = await db.getMeta(CASHBACK_KEY, {});
+  const map = all && typeof all === "object" && !Array.isArray(all) ? { ...all } : {};
+  if (banks.length) map[month] = banks;
+  else delete map[month];
+  await db.setMeta(CASHBACK_KEY, map);
+  return { month, banks, saved_at: new Date().toISOString() };
+}
+
+async function copyCashback(body) {
+  const to = normalizeMonth(body && body.to) || monthOf(todayStr());
+  const from = normalizeMonth(body && body.from) || shiftMonth(to, -1);
+  const all = await db.getMeta(CASHBACK_KEY, {});
+  const map = all && typeof all === "object" && !Array.isArray(all) ? { ...all } : {};
+  const src = Array.isArray(map[from]) ? map[from] : [];
+  if (!src.length) return { copied: 0, month: to, banks: [] };
+  const copy = sanitizeCashbackBanks(JSON.parse(JSON.stringify(src)));
+  map[to] = copy;
+  await db.setMeta(CASHBACK_KEY, map);
+  return { copied: copy.length, month: to, banks: copy };
+}
+
 // ---------- Сырые списки (паритет с бэкендом) ----------
 
 async function listPositions() {
@@ -868,11 +941,16 @@ export async function localApiRequest(path, options = {}) {
   }
   if (p === "/api/analytics/contribution-stats" && method === "GET") {
     const store = await loadStore();
-    return computeContributionStats(store, parseAccountIds(u));
+    const ids = parseAccountIds(u);
+    // trailing — пополнения за последние 12 месяцев (для «авто» в калькуляторе)
+    return {
+      ...computeContributionStats(store, ids),
+      trailing: computeTrailingContributions(store, ids, todayStr()),
+    };
   }
   if (p === "/api/analytics/project-capital" && method === "POST") {
     const store = await loadStore();
-    return projectCapital(store, {
+    const result = projectCapital(store, {
       accountId: body?.account_ids ?? body?.account_id ?? null,
       annualRatePct: body?.annual_rate_pct ?? null,
       years: body?.years ?? 10,
@@ -880,6 +958,9 @@ export async function localApiRequest(path, options = {}) {
       monthlyGoal: body?.monthly_goal ?? null,
       compareRatePct: body?.compare_rate_pct ?? null,
     });
+    // Инфляция — отдельным блоком (не меняет базовый прогноз и golden-эталон)
+    const inflation = applyInflation(result, body?.inflation_pct);
+    return inflation ? { ...result, inflation } : result;
   }
 
   // --- счета ---
@@ -963,6 +1044,11 @@ export async function localApiRequest(path, options = {}) {
   if (budgetLimitMatch && method === "DELETE") {
     return deleteBudgetLimit(Number(budgetLimitMatch[1]));
   }
+
+  // --- кэшбэк по картам разных банков ---
+  if (p === "/api/cashback" && method === "GET") return cashbackMonth(u.searchParams.get("month"));
+  if (p === "/api/cashback" && method === "POST") return saveCashback(body || {});
+  if (p === "/api/cashback/copy" && method === "POST") return copyCashback(body || {});
 
   // --- синхронизация ---
   if (p === "/api/sync-all" && method === "POST") {

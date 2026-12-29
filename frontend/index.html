@@ -26,6 +26,7 @@
     <button data-tab="instruments" title="Инструменты"><span class="tab-full">Инструменты</span><span class="tab-short">Бумаги</span></button>
     <button data-tab="savings" title="Вклады"><span class="tab-full">Вклады</span><span class="tab-short">Вклады</span></button>
     <button data-tab="budget" title="Бюджет"><span class="tab-full">Бюджет</span><span class="tab-short">Бюджет</span></button>
+    <button data-tab="cashback" title="Кэшбэк по картам"><span class="tab-full">Кэшбэк</span><span class="tab-short">Кэшбэк</span></button>
     <button data-tab="calendar" title="Календарь"><span class="tab-full">Календарь</span><span class="tab-short">Выплаты</span></button>
     <button data-tab="calculator" title="Калькулятор"><span class="tab-full">Калькулятор</span><span class="tab-short">Расчёт</span></button>
     <button data-tab="settings" title="Настройки"><span class="tab-full">Настройки</span><span class="tab-short">Настр.</span></button>
@@ -239,6 +240,7 @@
       <!-- Операции месяца -->
       <div id="budget-operations-view">
         <div id="budget-summary" class="cards budget-cards"></div>
+        <div id="budget-safe" class="card safe-card" hidden></div>
 
         <div class="toolbar budget-actions">
           <button type="button" id="budget-add-expense" class="primary">− Расход</button>
@@ -371,6 +373,27 @@
       </div>
     </section>
 
+    <!-- КЭШБЭК ПО КАРТАМ РАЗНЫХ БАНКОВ -->
+    <section id="tab-cashback" class="tab">
+      <div class="month-nav">
+        <button type="button" id="cashback-prev-month" title="Предыдущий месяц" aria-label="Предыдущий месяц">‹</button>
+        <div id="cashback-month-label" class="month-label"></div>
+        <button type="button" id="cashback-next-month" title="Следующий месяц" aria-label="Следующий месяц">›</button>
+      </div>
+      <p class="muted-small">
+        Внесите категории кэшбэка своих карт на месяц — приложение подскажет, какой картой
+        платить в каждой категории. Данные хранятся только на устройстве и попадают в бэкап.
+      </p>
+      <div id="cashback-best" class="card cashback-best"></div>
+      <div class="toolbar cashback-actions">
+        <button type="button" id="cashback-add-bank" class="primary">+ Банк</button>
+        <button type="button" id="cashback-copy-prev">Скопировать из прошлого месяца</button>
+      </div>
+      <div id="cashback-banks"></div>
+      <datalist id="cashback-categories"></datalist>
+      <div id="cashback-status" class="muted-small"></div>
+    </section>
+
     <!-- КАЛЕНДАРЬ -->
     <section id="tab-calendar" class="tab">
       <div class="toolbar">
@@ -443,7 +466,7 @@
         <label>Лет:
           <input id="calc-years" type="number" value="10" min="1" max="50" />
         </label>
-        <label>Ежемесячное пополнение, ₽ (пусто = среднее по истории):
+        <label>Ежемесячное пополнение, ₽ (пусто = среднее за 12 мес):
           <input id="calc-pmt" type="number" placeholder="авто" step="100" />
         </label>
         <label>Цель по доходу, ₽/мес (необязательно):
@@ -451,6 +474,9 @@
         </label>
         <label>Ставка вклада для сравнения, % годовых (необязательно):
           <input id="calc-compare" type="number" placeholder="например, 16" step="0.1" min="0" />
+        </label>
+        <label>Инфляция, % годовых (необязательно):
+          <input id="calc-inflation" type="number" placeholder="например, 6" step="0.1" min="0" />
         </label>
         <p class="muted-small calc-note">
           Сложный процент: выплаты реинвестируются по реальной периодичности
@@ -553,6 +579,7 @@
           <div class="toolbar">
             <button type="submit" id="budget-tx-submit" class="primary">Добавить</button>
             <button type="button" id="budget-tx-cancel" hidden>Отмена</button>
+            <button type="button" id="budget-tx-duplicate" hidden>Дублировать</button>
             <button type="button" id="budget-tx-delete" class="danger" hidden>Удалить</button>
           </div>
         </form>
