@@ -1754,5 +1754,48 @@ assert.ok(janRestored.transactions.some((t) => t.source === "sber" && t.time));
     body: JSON.stringify({ statement: tbSt }),
   });
   assert.equal(pRest.counts.fresh, 0, "после восстановления это снова дубль");
+
+  // 8) Пополнение брокерского счёта — расходная статья, но не в минусе:
+  //    остаток и норма сбережений считаются без него; в разбивке расходов оно есть.
+  const brokerCatRow = sep.categories.find(
+    (c) => c.kind === "expense" && c.name === "Пополнение брокерского счёта"
+  );
+  const rep = await req("/api/budget/reports?months=6&month=2026-09");
+  assert.ok(rep.investment_category_ids.includes(Number(brokerCatRow.id)), "категория-инвестиция помечена");
+  assert.equal(rep.summary.income, "1000.00");
+  assert.equal(rep.summary.expense, "700.00", "расходы без инвестиций");
+  assert.equal(rep.summary.investments, "53000.00");
+  assert.equal(rep.summary.expense_all, "53700.00");
+  assert.equal(rep.summary.balance, "300.00");
+  assert.equal(rep.summary.savings_rate, "30.00", "норма сбережений без инвестиций");
+  const invBreak = rep.summary.expense_categories.find(
+    (c) => Number(c.category_id) === Number(brokerCatRow.id)
+  );
+  assert.ok(invBreak, "инвестиции видны расходной статьёй");
+  assert.equal(invBreak.amount, "53000.00");
+  const sepTrendRow = rep.trend.months.find((m) => m.month === "2026-09");
+  assert.equal(sepTrendRow.expense, "700.00");
+  assert.equal(sepTrendRow.investments, "53000.00");
+  assert.equal(sepTrendRow.income, "1000.00");
+  assert.equal(sepTrendRow.balance, "300.00");
+
+  // Разбивка по категориям за периоды: месяц / 6 месяцев / 12 месяцев
+  assert.ok(rep.categories_by_period["1"], "период 1 месяц");
+  assert.ok(rep.categories_by_period["6"], "период 6 месяцев");
+  assert.ok(rep.categories_by_period["12"], "период 12 месяцев");
+  assert.equal(rep.categories_by_period["1"].expense, "700.00");
+  assert.equal(rep.categories_by_period["1"].investments, "53000.00");
+  assert.equal(rep.categories_by_period["1"].from_month, "2026-09");
+  assert.equal(rep.categories_by_period["12"].from_month, "2025-10");
+  assert.equal(
+    rep.categories_by_period["1"].income_categories[0].amount,
+    "1000.00",
+    "доходы по категориям за месяц"
+  );
+  assert.ok(
+    rep.categories_by_period["6"].expense_categories.some((c) => c.amount === "53000.00"),
+    "за полгода инвестиции тоже в расходах"
+  );
 }
+
 console.log("[test-statements] OK: PDF-экстрактор, 7 форматов выписок, сверка переводов, импорт, дедупликация, отмена");

@@ -19,7 +19,9 @@ import {
   computeBudgetProgress,
   computeMonthSummary,
   computeMonthlyTrend,
+  computePeriodCategories,
   countCategoryUsage,
+  investmentCategoryIds,
   monthOf,
   normalizeBudgetCategory,
   normalizeMonth,
@@ -34,6 +36,7 @@ import {
   computePaymentCalendar,
   computePortfolioHistory,
   computePortfolioXirr,
+  computeTrailingIncomeAverage,
   listInstrumentsDetailed,
   listInstrumentsGrouped,
   projectCapital,
@@ -446,6 +449,9 @@ async function budgetMonth(month) {
   const today = todayStr();
   const categories = await listBudgetCategories();
   const categoriesById = new Map(categories.map((c) => [Number(c.id), c]));
+  // Категории-«инвестиции» (пополнение брокерского счёта): в расходах видны,
+  // но не уменьшают остаток и норму сбережений.
+  const investmentIds = investmentCategoryIds(categories);
   const transactions = await db.getAll("budget_transactions");
   const limits = await db.getAll("budget_limits");
   // История импортов выписок — чтобы в карточке операции показать банк/файл.
@@ -478,10 +484,11 @@ async function budgetMonth(month) {
     month: key,
     today,
     categories,
+    investment_category_ids: [...investmentIds],
     category_usage: countCategoryUsage(transactions),
     limits: limitsSorted,
     transactions: monthTx,
-    summary: computeMonthSummary(transactions, key, { today }),
+    summary: computeMonthSummary(transactions, key, { today, investmentIds }),
     progress: computeBudgetProgress(transactions, limits, key),
     has_data: transactions.length > 0,
   };
@@ -667,17 +674,28 @@ async function budgetReports(months, month) {
   const categories = await listBudgetCategories();
   const transactions = await db.getAll("budget_transactions");
   const prevMonth = shiftMonth(key, -1);
+  const investmentIds = investmentCategoryIds(categories);
+
+  // Популярные категории за месяц / полгода / год (выбор периода в отчётах)
+  const categoriesByPeriod = {};
+  for (const m of [1, 6, 12]) {
+    categoriesByPeriod[String(m)] = computePeriodCategories(transactions, m, key, {
+      investmentIds,
+    });
+  }
 
   return {
     month: key,
     today,
     categories,
-    trend: computeMonthlyTrend(transactions, count, key),
-    summary: computeMonthSummary(transactions, key, { today }),
+    investment_category_ids: [...investmentIds],
+    trend: computeMonthlyTrend(transactions, count, key, { investmentIds }),
+    summary: computeMonthSummary(transactions, key, { today, investmentIds }),
     previous: {
       month: prevMonth,
-      summary: computeMonthSummary(transactions, prevMonth, { today }),
+      summary: computeMonthSummary(transactions, prevMonth, { today, investmentIds }),
     },
+    categories_by_period: categoriesByPeriod,
   };
 }
 
@@ -837,7 +855,11 @@ export async function localApiRequest(path, options = {}) {
   if (p === "/api/analytics/calendar" && method === "GET") {
     const store = await loadStore();
     const months = Number(u.searchParams.get("months") || 12) || 12;
-    return computePaymentCalendar(store, parseAccountIds(u), months);
+    const ids = parseAccountIds(u);
+    const cal = computePaymentCalendar(store, ids, months);
+    // Среднее за последний год — подсказка для «пустых» месяцев календаря
+    const trailing = computeTrailingIncomeAverage(store, ids, todayStr());
+    return { ...cal, avg_monthly_last_year: trailing.avg_monthly };
   }
   if (p === "/api/analytics/portfolio-history" && method === "GET") {
     const store = await loadStore();
@@ -924,12 +946,15 @@ export async function localApiRequest(path, options = {}) {
   // --- аналитика брокерского счёта (Т-Инвестиции) ---
   if (p === "/api/broker/analytics" && method === "GET") {
     const store = await loadStore();
+    // trades_limit — сколько последних операций вернуть (кнопка «Ещё» — все)
+    const limitRaw = Number(u.searchParams.get("trades_limit") || 0);
     return buildBrokerAnalytics({
       store,
       transactions: await db.getAll("budget_transactions"),
       categories: await listBudgetCategories(),
       months: Number(u.searchParams.get("months") || 12) || 12,
       endMonth: u.searchParams.get("month"),
+      tradesLimit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 15,
     });
   }
 

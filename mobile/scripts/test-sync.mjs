@@ -18,15 +18,16 @@ globalThis.localStorage = {
 const { localApiRequest } = await import("../../frontend/js/core/local-api.js");
 const { setToken } = await import("../../frontend/js/core/tokenStore.js");
 const { createStore } = await import("../../frontend/js/core/store.js");
-const { listInstrumentsGrouped, computeDashboardMetrics, projectCapital } = await import(
+const { listInstrumentsGrouped, computeDashboardMetrics, projectCapital, computeTrailingIncomeAverage } = await import(
   "../../frontend/js/core/analytics.js"
 );
 const { computeSavingsAccount, computeSavingsSummary } = await import(
   "../../frontend/js/core/savings.js"
 );
-const { computeMonthSummary, computeBudgetProgress, computeMonthlyTrend } = await import(
+const { computeMonthSummary, computeBudgetProgress, computeMonthlyTrend, computePeriodCategories } = await import(
   "../../frontend/js/core/budget.js"
 );
+const { computeBrokerTrades } = await import("../../frontend/js/core/broker.js");
 
 // ---------- Моки API Т-Инвестиций ----------
 
@@ -417,6 +418,14 @@ assert.equal(dashAcc1.total_value, "84705.00");
 assert.equal(dashAcc1.change_today, "25.00");
 assert.equal(dashAcc1.received_income_total, "5330.00");
 
+// Среднее за последний год в месяц — подсказка для «пустых» месяцев календаря выплат
+const trailingAll = computeTrailingIncomeAverage(sampleStore, null, sampleToday);
+assert.equal(trailingAll.total, "9008.00", "дивиденды + купоны за 12 месяцев");
+assert.equal(trailingAll.avg_monthly, "750.67");
+const trailingAcc1 = computeTrailingIncomeAverage(sampleStore, 1, sampleToday);
+assert.ok(Number(trailingAcc1.avg_monthly) > 0, "по портфелю — своё среднее");
+assert.ok(Number(trailingAcc1.avg_monthly) < Number(trailingAll.avg_monthly));
+
 // Без прошлых снапшотов «за сегодня» — null, а не выдуманный ноль.
 const noSnapStore = createStore({
   today: sampleToday,
@@ -758,6 +767,70 @@ assert.deepEqual(
 assert.equal(trendPure.months[2].income, "100000.00");
 assert.equal(trendPure.totals.expense, "11000.00");
 assert.equal(trendPure.totals.balance, "89000.00");
+
+// «Инвестиции» (пополнение брокерского счёта): расходная статья, но не в минусе
+const invBudgetTx = [
+  ...budgetTx,
+  { id: 5, type: "expense", amount: 50000, date: "2026-01-15", category_id: 99 },
+];
+const sumInv = computeMonthSummary(invBudgetTx, "2026-01", {
+  today: "2026-01-20",
+  investmentIds: [99],
+});
+assert.equal(sumInv.income, "100000.00");
+assert.equal(sumInv.expense, "2000.00", "инвестиции не уменьшают расходы");
+assert.equal(sumInv.investments, "50000.00");
+assert.equal(sumInv.expense_all, "52000.00");
+assert.equal(sumInv.balance, "98000.00");
+assert.equal(sumInv.savings_rate, "98.00", "норма сбережений без инвестиций");
+const invCatRow = sumInv.expense_categories.find((c) => Number(c.category_id) === 99);
+assert.ok(invCatRow, "инвестиции остаются расходной статьёй в разбивке");
+assert.equal(invCatRow.amount, "50000.00");
+assert.equal(invCatRow.share_pct, "96.15");
+const trendInv = computeMonthlyTrend(invBudgetTx, 3, "2026-01", { investmentIds: [99] });
+const janInv = trendInv.months[2];
+assert.equal(janInv.expense, "2000.00");
+assert.equal(janInv.investments, "50000.00");
+assert.equal(janInv.expense_all, "52000.00");
+assert.equal(janInv.balance, "98000.00");
+assert.equal(trendInv.totals.expense, "11000.00");
+assert.equal(trendInv.totals.investments, "50000.00");
+assert.equal(trendInv.totals.balance, "89000.00");
+
+// «Популярные категории» за период: месяц и 3 месяца
+const per1 = computePeriodCategories(invBudgetTx, 1, "2026-01", { investmentIds: [99] });
+assert.equal(per1.months_count, 1);
+assert.equal(per1.from_month, "2026-01");
+assert.equal(per1.income, "100000.00");
+assert.equal(per1.expense, "2000.00");
+assert.equal(per1.investments, "50000.00");
+assert.equal(per1.expense_all, "52000.00");
+assert.equal(per1.income_categories[0].amount, "100000.00");
+assert.equal(per1.expense_categories.length, 3, "две категории расходов + инвестиции");
+const per3 = computePeriodCategories(invBudgetTx, 3, "2026-01", { investmentIds: [99] });
+assert.equal(per3.from_month, "2025-11");
+assert.equal(per3.expense, "11000.00", "декабрь 9000 + январь 2000");
+
+// Брокер: операции с номером и названием счёта, лимит «последние N»
+const brokerStore = createStore({
+  accounts: [
+    { id: 1, account_id: "ACC-1", account_type: "regular", name: "Основной" },
+    { id: 2, account_id: "ACC-2", account_type: "iis", name: "ИИС" },
+  ],
+  trades: [
+    { id: 1, account_id: 1, trade_type: "deposit", amount: 1000, executed_at: "2026-01-10T09:00:00" },
+    { id: 2, account_id: 2, trade_type: "deposit", amount: 2000, executed_at: "2026-01-11T09:00:00" },
+    { id: 3, account_id: 1, trade_type: "buy", amount: -500, executed_at: "2026-01-12T09:00:00" },
+  ],
+});
+const tradesTop2 = computeBrokerTrades(brokerStore, { limit: 2 });
+assert.equal(tradesTop2.length, 2);
+assert.equal(tradesTop2[0].date, "2026-01-12", "свежие операции сверху");
+assert.equal(tradesTop2[0].account, "Основной");
+assert.equal(tradesTop2[0].account_number, "ACC-1");
+const tradesAll = computeBrokerTrades(brokerStore, { limit: 50 });
+assert.equal(tradesAll.length, 3);
+assert.equal(tradesAll.find((t) => t.account === "ИИС").account_number, "ACC-2");
 
 // CRUD через локальное API
 const budget0 = await localApiRequest("/api/budget?month=2026-01");

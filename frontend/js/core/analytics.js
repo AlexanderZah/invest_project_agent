@@ -401,6 +401,25 @@ export function computePaymentCalendar(store, accountId = null, months = 12, tod
   };
 }
 
+/**
+ * Средний доход в месяц за последние 12 месяцев: полученные дивиденды, купоны
+ * и проценты по вкладам (для подсказки в «пустых» месяцах календаря выплат).
+ * В golden-эталон не входит — используется локальным API календаря.
+ */
+export function computeTrailingIncomeAverage(store, accountId = null, today = todayStr()) {
+  const from = addDays(today, -365);
+  let sum = 0;
+  for (const t of store.trades) {
+    if (t.trade_type !== "dividend" && t.trade_type !== "coupon") continue;
+    if (!isSameAccount(t.account_id, accountId)) continue;
+    if (!t.executed_date || t.executed_date < from || t.executed_date > today) continue;
+    sum += Number(t.amount) || 0;
+  }
+  const sav = storeSavings(store, accountId, today);
+  for (const acc of sav.accounts) sum += Number(acc.paid_interest_year) || 0;
+  return { avg_monthly: q(sum / 12, 2), total: q(sum, 2) };
+}
+
 // ============================================================
 //  FORWARD YIELD
 // ============================================================

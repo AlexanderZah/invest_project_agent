@@ -225,7 +225,7 @@
     <section id="tab-budget" class="tab">
       <div class="month-nav">
         <button type="button" id="budget-prev-month" title="Предыдущий месяц" aria-label="Предыдущий месяц">‹</button>
-        <div id="budget-month-label" class="month-label"></div>
+        <button type="button" id="budget-month-label" class="month-label month-label-btn" title="Нажмите, чтобы перейти к текущему месяцу"></button>
         <button type="button" id="budget-next-month" title="Следующий месяц" aria-label="Следующий месяц">›</button>
       </div>
 
@@ -327,10 +327,17 @@
       <!-- Отчёты -->
       <div id="budget-reports-view" hidden>
         <div class="toolbar">
-          <label>Период:
+          <label>Период графика:
             <select id="budget-reports-months">
               <option value="6">6 месяцев</option>
               <option value="12" selected>12 месяцев</option>
+            </select>
+          </label>
+          <label>Категории за:
+            <select id="budget-cat-period">
+              <option value="1" selected>месяц</option>
+              <option value="6">6 месяцев</option>
+              <option value="12">12 месяцев</option>
             </select>
           </label>
         </div>
@@ -360,6 +367,7 @@
         <div id="broker-accounts"></div>
         <h2>Последние операции</h2>
         <div id="broker-trades"></div>
+        <div id="broker-trades-more" class="toolbar broker-more"></div>
       </div>
     </section>
 
@@ -376,6 +384,10 @@
         </label>
       </div>
       <div id="calendar-totals" class="totals"></div>
+      <div class="subtabs" id="calendar-view-switch" role="group" aria-label="Вид календаря">
+        <button type="button" data-calendar-view="calendar" class="active" aria-pressed="true">Календарь</button>
+        <button type="button" data-calendar-view="list" aria-pressed="false">Список</button>
+      </div>
       <div class="chart-block" style="margin-bottom: 12px">
         <div class="chart-header">
           <h2>Выплаты по месяцам</h2>
@@ -391,14 +403,30 @@
           Нет выплат в выбранном периоде — измените портфель или число месяцев.
         </div>
       </div>
-      <table class="table">
-        <thead>
-          <tr>
-            <th>Дата</th><th>Тикер</th><th>Тип</th><th>Сумма</th><th>Статус</th>
-          </tr>
-        </thead>
-        <tbody id="calendar-body"></tbody>
-      </table>
+
+      <!-- Календарь выплат по дням месяца -->
+      <div id="calendar-month-view">
+        <div class="cal-head">
+          <button type="button" id="cal-prev" title="Предыдущий месяц" aria-label="Предыдущий месяц">‹</button>
+          <div id="cal-month-label" class="cal-month-label"></div>
+          <button type="button" id="cal-next" title="Следующий месяц" aria-label="Следующий месяц">›</button>
+        </div>
+        <div id="cal-grid" class="cal-grid" role="grid" aria-label="Календарь выплат"></div>
+        <div id="cal-summary" class="cal-summary muted-small"></div>
+        <div id="cal-day" class="cal-day"></div>
+      </div>
+
+      <!-- Список выплат (таблицей) -->
+      <div id="calendar-list-view" hidden>
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Дата</th><th>Тикер</th><th>Тип</th><th>Сумма</th><th>Статус</th>
+            </tr>
+          </thead>
+          <tbody id="calendar-body"></tbody>
+        </table>
+      </div>
     </section>
 
     <!-- КАЛЬКУЛЯТОР -->

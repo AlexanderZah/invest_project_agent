@@ -326,6 +326,11 @@ function summaryKeyMetricsHtml(m, xirrPct, xirrPeriodDays, savings, budget) {
       <div class="value ${changeClass(budgetSummary.balance)}">${fmtSignedMoney(budgetSummary.balance)}</div>
       <div class="row"><span>Доходы</span><span class="positive">${fmtMoney(budgetSummary.income)}</span></div>
       <div class="row"><span>Расходы</span><span>${fmtMoney(budgetSummary.expense)}</span></div>
+      ${
+        Number(budgetSummary.investments) > 0
+          ? `<div class="row"><span>Инвестиции (не в минусе)</span><span class="invest-note">${fmtMoney(budgetSummary.investments)}</span></div>`
+          : ""
+      }
       <div class="row"><span>Норма сбережений</span><span>${
         budgetSummary.savings_rate === null || budgetSummary.savings_rate === undefined
           ? "—"
@@ -2048,8 +2053,9 @@ function initSavings() {
 
 // ---------- Календарь ----------
 
-/** Столбчатая диаграмма выплат по месяцам: объявленные (зелёные) + прогноз (жёлтые). */
-function renderCalendarChart(items) {
+/** Столбчатая диаграмма выплат по месяцам: объявленные (зелёные) + прогноз (жёлтые).
+ *  avgMonthly — среднее за последний год: рисуем пунктиром как ориентир. */
+function renderCalendarChart(items, avgMonthly = 0) {
   const svg = document.getElementById("calendar-chart");
   const wrap = document.getElementById("calendar-chart-wrap");
   const empty = document.getElementById("calendar-chart-empty");
@@ -2082,7 +2088,8 @@ function renderCalendarChart(items) {
   const innerW = W - PAD.left - PAD.right;
   const innerH = H - PAD.top - PAD.bottom;
 
-  const maxTotal = Math.max(...months.map((m) => m.declared + m.forecast), 1);
+  const avg = Number(avgMonthly) || 0;
+  const maxTotal = Math.max(...months.map((m) => m.declared + m.forecast), avg, 1);
   const maxY = maxTotal * 1.1; // запас под подсказку и «шапку» столбца
 
   const slot = innerW / months.length;
@@ -2096,6 +2103,12 @@ function renderCalendarChart(items) {
     const py = yAt((maxY * i) / gridLines);
     gridSvg += `<line class="chart-grid" x1="${PAD.left}" y1="${py}" x2="${W - PAD.right}" y2="${py}" />`;
     gridSvg += `<text class="chart-axis-label" x="${PAD.left - 6}" y="${py + 4}" text-anchor="end">${fmtShortMoney((maxY * i) / gridLines)}</text>`;
+  }
+  // Пунктир «среднее за последний год» — ориентир для «пустых» месяцев
+  if (avg > 0) {
+    const py = yAt(avg);
+    gridSvg += `<line class="chart-avg-line" x1="${PAD.left}" y1="${py}" x2="${W - PAD.right}" y2="${py}" />`;
+    gridSvg += `<text class="chart-avg-label" x="${W - PAD.right - 4}" y="${Math.max(PAD.top + 10, py - 5)}" text-anchor="end">среднее за год ${fmtShortMoney(avg)}</text>`;
   }
 
   let barsSvg = "";
@@ -2146,6 +2159,182 @@ function renderCalendarChart(items) {
 }
 
 const PAYOUT_STATUS_LABELS = { declared: "объявлено", forecast: "прогноз", paid: "выплачено" };
+const CAL_WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+
+let calendarData = null;
+let calendarView = "calendar"; // calendar | list
+let calendarMonth = todayStr().slice(0, 7);
+let calendarSelectedDay = null;
+
+function payoutKindLabel(kind) {
+  return kind === "coupon" ? "Купон" : kind === "savings" ? "Проценты" : "Дивиденд";
+}
+
+/** Показать выбранный вид календаря: сетка по дням или таблица-список. */
+function applyCalendarView() {
+  const monthEl = document.getElementById("calendar-month-view");
+  const listEl = document.getElementById("calendar-list-view");
+  if (monthEl) monthEl.hidden = calendarView !== "calendar";
+  if (listEl) listEl.hidden = calendarView !== "list";
+  document.querySelectorAll("#calendar-view-switch [data-calendar-view]").forEach((btn) => {
+    const active = btn.dataset.calendarView === calendarView;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+}
+
+/** Красивый календарь выплат по дням месяца (сетка Пн–Вс). */
+function renderCalendarMonth() {
+  const grid = document.getElementById("cal-grid");
+  const labelEl = document.getElementById("cal-month-label");
+  const summaryEl = document.getElementById("cal-summary");
+  const dayEl = document.getElementById("cal-day");
+  if (!grid || !labelEl || !summaryEl || !dayEl) return;
+
+  const items = (calendarData && calendarData.items) || [];
+  const avg = Number(calendarData && calendarData.avg_monthly_last_year) || 0;
+  const [y, m] = calendarMonth.split("-").map(Number);
+  labelEl.textContent = fmtMonthTitle(calendarMonth);
+
+  const byDay = new Map();
+  for (const it of items) {
+    const d = String(it.date || "").slice(0, 10);
+    if (!d) continue;
+    if (!byDay.has(d)) byDay.set(d, []);
+    byDay.get(d).push(it);
+  }
+
+  const firstWeekday = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7; // Пн = 0
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const today = todayStr();
+  let declared = 0;
+  let forecast = 0;
+  let cells = CAL_WEEKDAYS.map((w) => `<div class="cal-weekday">${w}</div>`).join("");
+  for (let i = 0; i < firstWeekday; i++) cells += '<div class="cal-cell cal-empty"></div>';
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dateStr = `${calendarMonth}-${String(day).padStart(2, "0")}`;
+    const dayItems = byDay.get(dateStr) || [];
+    let sum = 0;
+    let hasDeclared = false;
+    let hasForecast = false;
+    for (const it of dayItems) {
+      const a = Number(it.amount) || 0;
+      sum += a;
+      if (it.status === "forecast") {
+        forecast += a;
+        hasForecast = true;
+      } else {
+        declared += a;
+        hasDeclared = true;
+      }
+    }
+    const cls = ["cal-cell"];
+    if (dateStr === today) cls.push("cal-today");
+    if (dayItems.length) cls.push("cal-has", hasDeclared ? "cal-declared" : "cal-forecast");
+    if (calendarSelectedDay === dateStr) cls.push("cal-selected");
+    const dots = dayItems.length
+      ? `<span class="cal-dots">${hasDeclared ? '<i class="dot declared"></i>' : ""}${
+          hasForecast ? '<i class="dot forecast"></i>' : ""
+        }</span>`
+      : "";
+    cells += `<button type="button" class="${cls.join(" ")}" data-cal-day="${dateStr}" ${
+      dayItems.length ? "" : 'tabindex="-1"'
+    }>
+      <span class="cal-daynum">${day}</span>
+      ${dayItems.length ? `<span class="cal-amt">${fmtShortMoney(sum)}</span>${dots}` : ""}
+    </button>`;
+  }
+  grid.innerHTML = cells;
+
+  // Итог месяца; если выплат нет — подсказка «среднее за последний год»
+  const monthTotal = declared + forecast;
+  if (monthTotal > 0) {
+    summaryEl.innerHTML = `За месяц: объявлено <b>${fmtMoney(declared)}</b> · прогноз <b class="forecast">${fmtMoney(
+      forecast
+    )}</b> · итого <b class="positive">${fmtMoney(monthTotal)}</b>`;
+  } else if (avg > 0) {
+    summaryEl.innerHTML = `Нет объявленных выплат — в среднем за последний год <b>≈ ${fmtMoney(
+      avg
+    )}</b> в месяц`;
+  } else {
+    summaryEl.innerHTML = "Нет объявленных выплат в этом месяце";
+  }
+
+  // Детали выбранного дня
+  if (calendarSelectedDay) {
+    const sel = byDay.get(calendarSelectedDay) || [];
+    const rows = sel
+      .map(
+        (it) => `<div class="cal-day-row">
+          <span><b>${escapeHtml(it.ticker || "")}</b> <span class="muted-small">${payoutKindLabel(
+            it.kind
+          )}</span></span>
+          <span class="cal-day-amt"><span class="badge ${escapeHtml(it.status)}">${
+            PAYOUT_STATUS_LABELS[it.status] || it.status
+          }</span> ${fmtMoney(it.amount)}</span>
+        </div>`
+      )
+      .join("");
+    dayEl.innerHTML = `<div class="card"><h3>${fmtDate(calendarSelectedDay)}</h3>${
+      rows || '<div class="muted-small">В этот день выплат нет.</div>'
+    }</div>`;
+  } else {
+    dayEl.innerHTML = "";
+  }
+}
+
+function initCalendar() {
+  const acc = document.getElementById("calendar-account");
+  if (acc) {
+    acc.addEventListener("change", () => {
+      calendarMonth = todayStr().slice(0, 7);
+      calendarSelectedDay = null;
+      loadCalendar();
+    });
+  }
+  const mon = document.getElementById("calendar-months");
+  if (mon) {
+    mon.addEventListener("change", () => {
+      calendarSelectedDay = null;
+      loadCalendar();
+    });
+  }
+  const sw = document.getElementById("calendar-view-switch");
+  if (sw) {
+    sw.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-calendar-view]");
+      if (!btn) return;
+      calendarView = btn.dataset.calendarView === "list" ? "list" : "calendar";
+      applyCalendarView();
+    });
+  }
+  const prev = document.getElementById("cal-prev");
+  if (prev) {
+    prev.addEventListener("click", () => {
+      calendarMonth = shiftMonthKey(calendarMonth, -1);
+      calendarSelectedDay = null;
+      renderCalendarMonth();
+    });
+  }
+  const next = document.getElementById("cal-next");
+  if (next) {
+    next.addEventListener("click", () => {
+      calendarMonth = shiftMonthKey(calendarMonth, 1);
+      calendarSelectedDay = null;
+      renderCalendarMonth();
+    });
+  }
+  const grid = document.getElementById("cal-grid");
+  if (grid) {
+    grid.addEventListener("click", (e) => {
+      const cell = e.target.closest("[data-cal-day]");
+      if (!cell) return;
+      calendarSelectedDay = calendarSelectedDay === cell.dataset.calDay ? null : cell.dataset.calDay;
+      renderCalendarMonth();
+    });
+  }
+}
 
 async function loadCalendar() {
   const accountId = document.getElementById("calendar-account").value;
@@ -2155,20 +2344,22 @@ async function loadCalendar() {
 
   try {
     const data = await api(url);
+    calendarData = data;
+    const avg = Number(data.avg_monthly_last_year) || 0;
 
     document.getElementById("calendar-totals").innerHTML = `
       <div>Объявлено: <b>${fmtMoney(data.declared_total)}</b></div>
       <div>Прогноз: <b class="forecast">${fmtMoney(data.forecast_total)}</b></div>
       <div>Итого: <b class="positive">${fmtMoney(data.grand_total)}</b></div>
+      <div>В среднем за год: <b>${fmtMoney(avg)}</b>/мес</div>
     `;
 
-    renderCalendarChart(data.items);
+    renderCalendarChart(data.items, avg);
 
     const tbody = document.getElementById("calendar-body");
     tbody.innerHTML = "";
     for (const it of data.items) {
-      const kindLabel =
-        it.kind === "coupon" ? "Купон" : it.kind === "savings" ? "Проценты" : "Дивиденд";
+      const kindLabel = payoutKindLabel(it.kind);
       const statusLabel = PAYOUT_STATUS_LABELS[it.status] || it.status;
       tbody.innerHTML += `
         <tr>
@@ -2183,6 +2374,9 @@ async function loadCalendar() {
     if (!data.items.length) {
       tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--muted)">Нет выплат в выбранном периоде</td></tr>';
     }
+
+    applyCalendarView();
+    renderCalendarMonth();
   } catch (e) {
     toast("Ошибка загрузки календаря: " + e.message);
   }
@@ -2938,6 +3132,17 @@ let budgetFormCategoryId = null;
 let budgetEditingId = null;
 let budgetTxTypeFilter = "all";
 let budgetSearch = "";
+
+// Период разбивки по категориям в отчётах: 1 / 6 / 12 месяцев
+function loadBudgetCategoriesPeriod() {
+  try {
+    const v = Number(localStorage.getItem("budget-cat-period"));
+    return [1, 6, 12].includes(v) ? v : 1;
+  } catch (e) {
+    return 1;
+  }
+}
+let budgetCategoriesPeriod = loadBudgetCategoriesPeriod();
 let budgetEditingCategoryId = null;
 let budgetReportsMonths = 12;
 let budgetReportsData = null;
@@ -2974,9 +3179,20 @@ function renderBudgetMonthLabel() {
   const el = document.getElementById("budget-month-label");
   if (!el) return;
   const isCurrent = budgetMonth === currentMonthKey();
-  el.innerHTML = `${escapeHtml(fmtMonthTitle(budgetMonth))}${
-    isCurrent ? ' <span class="muted-small">· текущий</span>' : ""
-  }`;
+  el.innerHTML = isCurrent
+    ? `${escapeHtml(fmtMonthTitle(budgetMonth))} <span class="muted-small">· текущий</span>`
+    : `${escapeHtml(fmtMonthTitle(budgetMonth))} <span class="muted-small month-label-hint">· к текущему ↺</span>`;
+  el.classList.toggle("is-current", isCurrent);
+  el.title = isCurrent ? "Текущий месяц" : "Нажмите, чтобы перейти к текущему месяцу";
+}
+
+/** Клик по названию месяца — сразу вернуться к текущему месяцу. */
+function goToCurrentBudgetMonth() {
+  const cur = currentMonthKey();
+  if (budgetMonth === cur) return;
+  budgetMonth = cur;
+  closeBudgetForm();
+  loadBudget();
 }
 
 function setBudgetView(view) {
@@ -3023,6 +3239,11 @@ function renderBudgetSummary() {
       <h3>Расходы</h3>
       <div class="value">${fmtMoney(s.expense)}</div>
       <div class="row"><span>В среднем в день</span><span>${fmtMoney(s.avg_expense_per_day)}</span></div>
+      ${
+        Number(s.investments) > 0
+          ? `<div class="row"><span>Инвестиции (не в минусе)</span><span class="invest-note">${fmtMoney(s.investments)}</span></div>`
+          : ""
+      }
     </div>
     <div class="card metric-card">
       <h3>Остаток</h3>
@@ -3786,14 +4007,20 @@ function budgetDeltaHtml(current, previous, { invert = false } = {}) {
   }</span>`;
 }
 
-function budgetExpenseDonut(expenseCategories, cats, monthTitle, threshold = 5) {
-  const list = expenseCategories || [];
+function budgetCategoryDonut(categories, cats, periodTitle, kind = "expense", threshold = 5) {
+  const isIncome = kind === "income";
+  const title = isIncome ? "Доходы по категориям" : "Расходы по категориям";
+  const sub = isIncome ? "доходы" : "расходы";
+  const emptyText = isIncome
+    ? "Нет доходов за этот период — добавьте операции, и появится диаграмма."
+    : "Нет расходов за этот период — добавьте операции, и появится диаграмма.";
+  const list = categories || [];
   const total = list.reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
   if (total <= 0) {
     return `
       <div class="card">
-        <h3>Расходы по категориям · ${escapeHtml(monthTitle)}</h3>
-        <div class="muted-small">Нет расходов за этот месяц — добавьте операции, и появится диаграмма.</div>
+        <h3>${title} · ${escapeHtml(periodTitle)}</h3>
+        <div class="muted-small">${emptyText}</div>
       </div>
     `;
   }
@@ -3848,13 +4075,13 @@ function budgetExpenseDonut(expenseCategories, cats, monthTitle, threshold = 5) 
 
   return `
     <div class="card budget-donut-card">
-      <h3>Расходы по категориям · ${escapeHtml(monthTitle)}</h3>
+      <h3>${title} · ${escapeHtml(periodTitle)}</h3>
       <div class="weights-body">
         <div class="donut-wrap">
-          <svg class="donut" viewBox="0 0 120 120" role="img" aria-label="Расходы по категориям">
+          <svg class="donut" viewBox="0 0 120 120" role="img" aria-label="${title}">
             ${circles}
             <text x="60" y="57" text-anchor="middle" class="donut-total">${escapeHtml(fmtShortMoney(total))} ₽</text>
-            <text x="60" y="71" text-anchor="middle" class="donut-sub">расходы</text>
+            <text x="60" y="71" text-anchor="middle" class="donut-sub">${sub}</text>
           </svg>
         </div>
         <div class="weights-side"><div class="weights-legend">${legend}</div></div>
@@ -3863,14 +4090,15 @@ function budgetExpenseDonut(expenseCategories, cats, monthTitle, threshold = 5) 
   `;
 }
 
-function budgetTopCategoriesCard(expenseCategories, cats, monthTitle) {
-  const list = expenseCategories || [];
+function budgetTopCategoriesCard(categories, cats, periodTitle, kind = "expense") {
+  const isIncome = kind === "income";
+  const list = categories || [];
   const total = list.reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
   const sorted = [...list].sort((a, b) => Number(b.amount) - Number(a.amount)).slice(0, 5);
   if (!sorted.length) return "";
   return `
     <div class="card budget-top">
-      <h3>Топ категорий расходов · ${escapeHtml(monthTitle)}</h3>
+      <h3>${isIncome ? "Топ категорий доходов" : "Топ категорий расходов"} · ${escapeHtml(periodTitle)}</h3>
       ${sorted
         .map((c) => {
           const cat = cats.get(Number(c.category_id));
@@ -3908,12 +4136,39 @@ function renderBudgetReports() {
   const totals = trend.totals || {};
   const rate = s.savings_rate;
 
+  // Разбивка по категориям за выбранный период: месяц / 6 месяцев / 12 месяцев
+  const byPeriod = data.categories_by_period || null;
+  const periodData =
+    (byPeriod && (byPeriod[String(budgetCategoriesPeriod)] || byPeriod["1"])) || {
+      from_month: data.month,
+      to_month: data.month,
+      months_count: 1,
+      expense_categories: s.expense_categories || [],
+      income_categories: s.income_categories || [],
+    };
+  const periodMonths = Number(periodData.months_count) || 1;
+  const periodTitle =
+    periodMonths === 1
+      ? fmtMonthTitle(periodData.from_month || data.month)
+      : `${periodMonths} мес · ${fmtMonthTitle(periodData.from_month || data.month)} — ${fmtMonthTitle(
+          periodData.to_month || data.month
+        )}`;
+  const hasInvestments =
+    Number(totals.investments) > 0 || Number(periodData.investments) > 0 || Number(s.investments) > 0;
+
   const compareCard = prevHasData
     ? `
       <div class="card budget-compare">
         <h3>Сравнение с прошлым месяцем · ${escapeHtml(prevTitle)}</h3>
         <div class="row"><span>Доходы</span><span>${fmtMoney(s.income)} · ${budgetDeltaHtml(s.income, prev.income)}</span></div>
         <div class="row"><span>Расходы</span><span>${fmtMoney(s.expense)} · ${budgetDeltaHtml(s.expense, prev.expense, { invert: true })}</span></div>
+        ${
+          Number(s.investments) > 0 || Number(prev.investments) > 0
+            ? `<div class="row"><span>Инвестиции (не в минусе)</span><span class="invest-note">${fmtMoney(
+                s.investments
+              )}</span></div>`
+            : ""
+        }
         <div class="row"><span>Остаток</span><span>${fmtSignedMoney(s.balance)} · ${budgetDeltaHtml(s.balance, prev.balance)}</span></div>
         <div class="row"><span>Норма сбережений</span><span>${rate === null || rate === undefined ? "—" : fmtPct(rate)}${
           prev.savings_rate === null || prev.savings_rate === undefined
@@ -3934,8 +4189,13 @@ function renderBudgetReports() {
       <div class="chart-header">
         <h2>Доходы и расходы по месяцам</h2>
         <div class="chart-legend">
-          <span><i class="dot" style="background: var(--green)"></i>доходы</span>
           <span><i class="dot" style="background: var(--red)"></i>расходы</span>
+          ${
+            hasInvestments
+              ? '<span><i class="dot" style="background: var(--invest)"></i>инвестиции</span>'
+              : ""
+          }
+          <span><i class="dot" style="background: var(--green)"></i>доходы</span>
         </div>
       </div>
       <div class="chart-wrap" id="budget-trend-wrap">
@@ -3946,7 +4206,11 @@ function renderBudgetReports() {
       </div>
       <div class="muted-small budget-trend-totals">
         За ${Number(totals.months_count) || budgetReportsMonths} мес: доходы ${fmtMoney(totals.income)} ·
-        расходы ${fmtMoney(totals.expense)} · остаток ${fmtSignedMoney(totals.balance)}${
+        расходы ${fmtMoney(totals.expense)}${
+          Number(totals.investments) > 0
+            ? ` · <span class="invest-note">инвестиции ${fmtMoney(totals.investments)} (не в минусе)</span>`
+            : ""
+        } · остаток ${fmtSignedMoney(totals.balance)}${
           totals.savings_rate === null || totals.savings_rate === undefined
             ? ""
             : ` · норма сбережений ${fmtPct(totals.savings_rate)}`
@@ -3955,8 +4219,10 @@ function renderBudgetReports() {
     </div>
     ${compareCard}
     <div class="cards budget-report-cards">
-      ${budgetExpenseDonut(s.expense_categories || [], cats, monthTitle)}
-      ${budgetTopCategoriesCard(s.expense_categories || [], cats, monthTitle)}
+      ${budgetCategoryDonut(periodData.expense_categories || [], cats, periodTitle, "expense")}
+      ${budgetTopCategoriesCard(periodData.expense_categories || [], cats, periodTitle, "expense")}
+      ${budgetCategoryDonut(periodData.income_categories || [], cats, periodTitle, "income")}
+      ${budgetTopCategoriesCard(periodData.income_categories || [], cats, periodTitle, "income")}
     </div>
   `;
   renderBudgetTrendChart(trend.months || []);
@@ -3969,7 +4235,10 @@ function renderBudgetTrendChart(rowsInput) {
   const empty = document.getElementById("budget-trend-empty");
   if (!svg || !wrap || !empty) return;
   const rows = rowsInput || [];
-  const hasData = rows.some((m) => Number(m.income) > 0 || Number(m.expense) > 0);
+  const hasData = rows.some(
+    (m) =>
+      Number(m.income) > 0 || Number(m.expense) > 0 || Number(m.investments) > 0
+  );
   if (!rows.length || !hasData) {
     svg.innerHTML = "";
     wrap.hidden = true;
@@ -3985,8 +4254,10 @@ function renderBudgetTrendChart(rowsInput) {
   const innerW = W - PAD.left - PAD.right;
   const innerH = H - PAD.top - PAD.bottom;
 
+  const expenseAllOf = (m) =>
+    Number(m.expense_all) || (Number(m.expense) || 0) + (Number(m.investments) || 0);
   const maxValue = Math.max(
-    ...rows.map((m) => Math.max(Number(m.income) || 0, Number(m.expense) || 0)),
+    ...rows.map((m) => Math.max(Number(m.income) || 0, expenseAllOf(m))),
     1
   );
   const maxY = maxValue * 1.1;
@@ -4010,13 +4281,21 @@ function renderBudgetTrendChart(rowsInput) {
     const base = yAt(0);
     const income = Number(m.income) || 0;
     const expense = Number(m.expense) || 0;
-    if (income > 0) {
-      const yInc = yAt(income);
-      barsSvg += `<rect class="chart-bar-income" x="${cx - barW - 1}" y="${yInc}" width="${barW}" height="${Math.max(1, base - yInc)}" rx="3" />`;
-    }
+    const investments = Number(m.investments) || 0;
+    // Расходы — слева (красный), над ними «инвестиции» (фиолетовый);
+    // доходы — справа (зелёный).
     if (expense > 0) {
       const yExp = yAt(expense);
-      barsSvg += `<rect class="chart-bar-expense" x="${cx + 1}" y="${yExp}" width="${barW}" height="${Math.max(1, base - yExp)}" rx="3" />`;
+      barsSvg += `<rect class="chart-bar-expense" x="${cx - barW - 1}" y="${yExp}" width="${barW}" height="${Math.max(1, base - yExp)}" rx="${investments > 0 ? 0 : 3}" />`;
+    }
+    if (investments > 0) {
+      const yInvTop = yAt(expense + investments);
+      const yInvBottom = yAt(expense);
+      barsSvg += `<rect class="chart-bar-invest" x="${cx - barW - 1}" y="${yInvTop}" width="${barW}" height="${Math.max(1, yInvBottom - yInvTop)}" rx="3" />`;
+    }
+    if (income > 0) {
+      const yInc = yAt(income);
+      barsSvg += `<rect class="chart-bar-income" x="${cx + 1}" y="${yInc}" width="${barW}" height="${Math.max(1, base - yInc)}" rx="3" />`;
     }
     if (i % labelStep === 0) {
       labelsSvg += `<text class="chart-axis-label" x="${cx}" y="${H - 10}" text-anchor="middle">${fmtMonthShort(m.month)}</text>`;
@@ -4034,17 +4313,20 @@ function renderBudgetTrendChart(rowsInput) {
     render: (i) => {
       const m = rows[i];
       const balance = Number(m.balance) || 0;
+      const investments = Number(m.investments) || 0;
+      const lines = [
+        `Доходы: ${fmtShortMoney(m.income)} ₽`,
+        `Расходы: ${fmtShortMoney(m.expense)} ₽`,
+      ];
+      if (investments > 0) lines.push(`Инвестиции: ${fmtShortMoney(investments)} ₽`);
+      lines.push(`Остаток: ${balance > 0 ? "+" : ""}${fmtShortMoney(balance)} ₽`);
       return {
         x: xAt(i),
-        y: yAt(Math.max(Number(m.income) || 0, Number(m.expense) || 0)),
+        y: yAt(Math.max(Number(m.income) || 0, expenseAllOf(m))),
         guide: true,
         marker: false,
         title: fmtMonthTitle(m.month),
-        lines: [
-          `Доходы: ${fmtShortMoney(m.income)} ₽`,
-          `Расходы: ${fmtShortMoney(m.expense)} ₽`,
-          `Остаток: ${balance > 0 ? "+" : ""}${fmtShortMoney(balance)} ₽`,
-        ],
+        lines,
       };
     },
   });
@@ -4053,11 +4335,16 @@ function renderBudgetTrendChart(rowsInput) {
 // ---------- Брокерский счёт (Т-Инвестиции): аналитика ----------
 
 let brokerData = null;
+// Показывать все операции брокерского счёта (кнопка «Ещё») или только последние
+let brokerTradesAll = false;
 
 async function loadBroker() {
   if (!document.getElementById("broker-summary")) return;
   try {
-    brokerData = await api(`/api/broker/analytics?months=12&month=${encodeURIComponent(budgetMonth)}`);
+    const limit = brokerTradesAll ? 500 : 15;
+    brokerData = await api(
+      `/api/broker/analytics?months=12&month=${encodeURIComponent(budgetMonth)}&trades_limit=${limit}`
+    );
     renderBroker();
   } catch (e) {
     toast("Ошибка аналитики брокера: " + e.message);
@@ -4227,6 +4514,7 @@ function renderBrokerTrades() {
   const rows = (brokerData && brokerData.trades) || [];
   if (!rows.length) {
     el.innerHTML = `<div class="card"><div class="muted-small">Операций по счетам Т-Инвестиций пока нет.</div></div>`;
+    renderBrokerTradesMore();
     return;
   }
   const items = rows
@@ -4235,7 +4523,9 @@ function renderBrokerTrades() {
         r.type === "deposit" || r.type === "sell" || r.type === "dividend" || r.type === "coupon";
       const cls = isIn ? "positive" : "negative";
       const sign = isIn ? "+" : "−";
-      const sub = [r.account, r.type_title].filter(Boolean).join(" · ");
+      const acc = r.account || "Портфель";
+      const accNo = r.account_number ? ` · №${r.account_number}` : "";
+      const sub = [`${acc}${accNo}`, r.type_title].filter(Boolean).join(" · ");
       return `
         <div class="broker-trade-row">
           <span class="broker-trade-date muted-small">${escapeHtml(fmtDate(r.date))}</span>
@@ -4248,6 +4538,26 @@ function renderBrokerTrades() {
     })
     .join("");
   el.innerHTML = `<div class="card broker-trades">${items}</div>`;
+  renderBrokerTradesMore();
+}
+
+/** Кнопка «Ещё»: показать все операции по всем счетам или свернуть обратно. */
+function renderBrokerTradesMore() {
+  const el = document.getElementById("broker-trades-more");
+  if (!el) return;
+  const total = Number(brokerData && brokerData.trades_total) || 0;
+  const shown = ((brokerData && brokerData.trades) || []).length;
+  if (total <= 15 && !brokerTradesAll) {
+    el.innerHTML = "";
+    return;
+  }
+  if (brokerTradesAll) {
+    el.innerHTML = `<button type="button" data-broker-trades-toggle>Свернуть (показать последние)</button>
+      <span class="muted-small">Показано ${shown} из ${total} операций по всем счетам</span>`;
+  } else {
+    el.innerHTML = `<button type="button" data-broker-trades-toggle>Ещё: все операции (${total})</button>
+      <span class="muted-small">Показаны последние ${shown} из ${total}</span>`;
+  }
 }
 
 // ---------- Свайпы: смена месяца в «Бюджете» и переключение вкладок ----------
@@ -4323,6 +4633,9 @@ function initBudget() {
   if (prev) prev.addEventListener("click", () => shiftBudgetMonth(-1));
   const next = document.getElementById("budget-next-month");
   if (next) next.addEventListener("click", () => shiftBudgetMonth(1));
+  // Клик по названию месяца — сразу к текущему месяцу
+  const monthLabel = document.getElementById("budget-month-label");
+  if (monthLabel) monthLabel.addEventListener("click", goToCurrentBudgetMonth);
 
   const subtabs = document.getElementById("budget-subtabs");
   if (subtabs) {
@@ -4469,6 +4782,30 @@ function initBudget() {
       const value = Number(reportsMonths.value);
       budgetReportsMonths = value === 6 ? 6 : 12;
       loadBudgetReports();
+    });
+  }
+  const catPeriod = document.getElementById("budget-cat-period");
+  if (catPeriod) {
+    catPeriod.value = String(budgetCategoriesPeriod);
+    catPeriod.addEventListener("change", () => {
+      const value = Number(catPeriod.value);
+      budgetCategoriesPeriod = [1, 6, 12].includes(value) ? value : 1;
+      try {
+        localStorage.setItem("budget-cat-period", String(budgetCategoriesPeriod));
+      } catch (e) {
+        // не критично
+      }
+      renderBudgetReports();
+    });
+  }
+
+  // Брокер: «Ещё» — показать все операции по всем счетам
+  const brokerMore = document.getElementById("broker-trades-more");
+  if (brokerMore) {
+    brokerMore.addEventListener("click", (e) => {
+      if (!e.target.closest("[data-broker-trades-toggle]")) return;
+      brokerTradesAll = !brokerTradesAll;
+      loadBroker();
     });
   }
 }
@@ -5114,6 +5451,7 @@ initInstAccountChips();
 initInstTypeFilter();
 initSavings();
 initBudget();
+initCalendar();
 initStatements();
 initSwipeNav();
 

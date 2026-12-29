@@ -290,7 +290,7 @@ export function computeBrokerTrades(store, { limit = 25 } = {}) {
   const instById = (store && store.instrumentsById) || new Map();
   const rows = [...((store && store.trades) || [])]
     .sort((a, b) => String(b.executed_at || "").localeCompare(String(a.executed_at || "")))
-    .slice(0, Math.max(1, Math.min(200, Number(limit) || 25)));
+    .slice(0, Math.max(1, Math.min(500, Number(limit) || 25)));
   return rows.map((t) => {
     const acc = accById.get(Number(t.account_id));
     const inst =
@@ -300,6 +300,8 @@ export function computeBrokerTrades(store, { limit = 25 } = {}) {
     return {
       date: t.executed_date || null,
       account: acc ? acc.name || `Портфель ${acc.id}` : "",
+      account_number: acc && acc.account_id !== null && acc.account_id !== undefined ? String(acc.account_id) : "",
+      account_type: acc ? acc.account_type || "other" : "other",
       ticker: inst ? inst.ticker || "" : "",
       name: inst ? inst.name || "" : "",
       type: t.trade_type || "other",
@@ -319,6 +321,7 @@ export function buildBrokerAnalytics({
   months = 12,
   endMonth = null,
   today = todayStr(),
+  tradesLimit = 25,
 } = {}) {
   const end = normalizeMonth(endMonth) || monthOf(today);
   const accs = computeBrokerAccounts(store, today);
@@ -330,6 +333,7 @@ export function buildBrokerAnalytics({
     api: computeBrokerApiStats(store, { months, endMonth: end, today }),
     accounts: accs.accounts,
     totals: accs.totals,
-    trades: computeBrokerTrades(store),
+    trades: computeBrokerTrades(store, { limit: tradesLimit }),
+    trades_total: ((store && store.trades) || []).length,
   };
 }
