@@ -233,6 +233,7 @@
         <button type="button" data-budget-view="operations" class="active" aria-pressed="true">Операции</button>
         <button type="button" data-budget-view="limits" aria-pressed="false">Бюджеты</button>
         <button type="button" data-budget-view="reports" aria-pressed="false">Отчёты</button>
+        <button type="button" data-budget-view="broker" aria-pressed="false">Брокер</button>
       </div>
 
       <!-- Операции месяца -->
@@ -245,37 +246,6 @@
           <button type="button" id="budget-import-statement">Импорт выписки</button>
         </div>
 
-        <form id="budget-tx-form" class="form budget-tx-form" hidden>
-          <div class="segmented" role="group" aria-label="Тип операции">
-            <button type="button" data-tx-type="expense" class="active" aria-pressed="true">Расход</button>
-            <button type="button" data-tx-type="income" aria-pressed="false">Доход</button>
-          </div>
-          <label>Сумма, ₽:
-            <input id="budget-tx-amount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0" autocomplete="off" />
-          </label>
-          <div>
-            <div class="field-label">Категория</div>
-            <div id="budget-tx-categories" class="category-picker" role="group" aria-label="Категории"></div>
-          </div>
-          <div class="form-grid">
-            <label>Дата:
-              <input id="budget-tx-date" type="date" />
-            </label>
-            <div class="date-quick" role="group" aria-label="Быстрый выбор даты">
-              <button type="button" data-tx-date-quick="today">Сегодня</button>
-              <button type="button" data-tx-date-quick="yesterday">Вчера</button>
-            </div>
-          </div>
-          <label>Комментарий:
-            <input id="budget-tx-note" type="text" maxlength="200" placeholder="необязательно" autocomplete="off" />
-          </label>
-          <div class="toolbar">
-            <button type="submit" id="budget-tx-submit" class="primary">Добавить</button>
-            <button type="button" id="budget-tx-cancel" hidden>Отмена</button>
-            <button type="button" id="budget-tx-delete" class="danger" hidden>Удалить</button>
-          </div>
-        </form>
-
         <div class="toolbar budget-filters">
           <label class="inst-search">Поиск:
             <input id="budget-search" type="search" placeholder="Категория или комментарий" autocomplete="off" />
@@ -287,6 +257,11 @@
               <option value="income">Доходы</option>
             </select>
           </label>
+        </div>
+
+        <div class="muted-small swipe-hint">
+          Нажмите на операцию — откроется карточка. Свайп влево по операции — удалить,
+          свайп по экрану — соседний месяц.
         </div>
 
         <div id="budget-tx-list"></div>
@@ -360,6 +335,31 @@
           </label>
         </div>
         <div id="budget-reports-body"></div>
+      </div>
+
+      <!-- Брокерский счёт (Т-Инвестиции) -->
+      <div id="budget-broker-view" hidden>
+        <div id="broker-summary" class="cards budget-cards"></div>
+        <div class="chart-block">
+          <div class="chart-header">
+            <h2>Пополнения брокерского счёта по месяцам</h2>
+            <div class="chart-legend">
+              <span><i class="dot" style="background: var(--accent)"></i>по выпискам банка</span>
+              <span><i class="dot" style="background: var(--green)"></i>по данным Т-Инвестиций</span>
+            </div>
+          </div>
+          <div id="broker-chart-wrap" class="chart-wrap">
+            <svg id="broker-chart" class="chart-svg" viewBox="0 0 800 240" preserveAspectRatio="xMidYMid meet"></svg>
+          </div>
+          <div id="broker-chart-empty" class="chart-empty" hidden>
+            Пока нет пополнений брокерского счёта: загрузите выписку Т-Банка с операциями
+            «Пополнение брокерского счета» или дождитесь синхронизации с Т-Инвестициями.
+          </div>
+        </div>
+        <h2>Счета Т-Инвестиций</h2>
+        <div id="broker-accounts"></div>
+        <h2>Последние операции</h2>
+        <div id="broker-trades"></div>
       </div>
     </section>
 
@@ -487,6 +487,50 @@
       <input type="file" id="backup-import" accept="application/json,.json" hidden />
     </section>
   </main>
+
+  <!-- КАРТОЧКА ОПЕРАЦИИ БЮДЖЕТА -->
+  <div id="budget-tx-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-budget-tx-close></div>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="Операция бюджета">
+      <div class="modal-head">
+        <h2 id="budget-tx-modal-title">Операция</h2>
+        <button type="button" id="budget-tx-close" class="link-btn" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="modal-body">
+        <form id="budget-tx-form" class="form budget-tx-form">
+          <div class="segmented" role="group" aria-label="Тип операции">
+            <button type="button" data-tx-type="expense" class="active" aria-pressed="true">Расход</button>
+            <button type="button" data-tx-type="income" aria-pressed="false">Доход</button>
+          </div>
+          <label>Сумма, ₽:
+            <input id="budget-tx-amount" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0" autocomplete="off" />
+          </label>
+          <div>
+            <div class="field-label">Категория</div>
+            <div id="budget-tx-categories" class="category-picker" role="group" aria-label="Категории"></div>
+          </div>
+          <div class="form-grid">
+            <label>Дата:
+              <input id="budget-tx-date" type="date" />
+            </label>
+            <div class="date-quick" role="group" aria-label="Быстрый выбор даты">
+              <button type="button" data-tx-date-quick="today">Сегодня</button>
+              <button type="button" data-tx-date-quick="yesterday">Вчера</button>
+            </div>
+          </div>
+          <label>Комментарий:
+            <textarea id="budget-tx-note" rows="4" maxlength="500" placeholder="необязательно" autocomplete="off"></textarea>
+          </label>
+          <div id="budget-tx-source" class="tx-source muted-small" hidden></div>
+          <div class="toolbar">
+            <button type="submit" id="budget-tx-submit" class="primary">Добавить</button>
+            <button type="button" id="budget-tx-cancel" hidden>Отмена</button>
+            <button type="button" id="budget-tx-delete" class="danger" hidden>Удалить</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
 
   <!-- ИМПОРТ ВЫПИСКИ БАНКА -->
   <div id="statement-modal" class="modal" hidden>

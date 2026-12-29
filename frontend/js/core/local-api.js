@@ -14,6 +14,7 @@ import {
   previewStatementImport,
   undoStatementImport,
 } from "./statement-import.js";
+import { buildBrokerAnalytics } from "./broker.js";
 import {
   computeBudgetProgress,
   computeMonthSummary,
@@ -383,8 +384,28 @@ async function setMoneyFundRate(body) {
 
 // ---------- Бюджет: доходы и расходы (ручной учёт) ----------
 
-function decorateBudgetTransaction(tx, categoriesById) {
+const SOURCE_TITLES = {
+  domrf: "Банк ДОМ.РФ",
+  sber: "СберБанк",
+  tbank: "Т-Банк",
+  ozon: "Ozon Банк",
+  manual: "Вручную",
+};
+
+function decorateBudgetTransaction(tx, categoriesById, importsByBatch = null) {
   const cat = categoriesById.get(Number(tx.category_id));
+  const source = tx.source || "manual";
+  const imp = importsByBatch && tx.import_batch ? importsByBatch.get(tx.import_batch) : null;
+  let importTitle = "";
+  if (imp && imp.format) {
+    const fmt = listStatementFormats().find((f) => f.id === imp.format);
+    importTitle = fmt ? fmt.title : imp.format;
+    // «СберБанк — карта / платёжный счёт» → «карта / платёжный счёт» (банк уже показан)
+    const bankPrefix = imp.bankTitle ? `${imp.bankTitle} — ` : "";
+    if (bankPrefix && importTitle.startsWith(bankPrefix)) {
+      importTitle = importTitle.slice(bankPrefix.length);
+    }
+  }
   return {
     id: Number(tx.id),
     type: tx.type === "income" ? "income" : "expense",
@@ -396,7 +417,15 @@ function decorateBudgetTransaction(tx, categoriesById) {
     category_color: cat ? cat.color : "#64748b",
     note: tx.note || "",
     time: tx.time || null,
-    source: tx.source || "manual",
+    source,
+    source_title: imp && imp.bankTitle ? imp.bankTitle : SOURCE_TITLES[source] || source,
+    import_at: imp ? imp.at || null : null,
+    import_file: imp ? imp.file || "" : "",
+    import_title: importTitle,
+    external_id: tx.external_id || null,
+    import_batch: tx.import_batch || null,
+    rule: tx.rule || null,
+    auto_rule: tx.auto_rule ?? null,
     created_at: tx.created_at || null,
   };
 }
@@ -419,10 +448,17 @@ async function budgetMonth(month) {
   const categoriesById = new Map(categories.map((c) => [Number(c.id), c]));
   const transactions = await db.getAll("budget_transactions");
   const limits = await db.getAll("budget_limits");
+  // История импортов выписок — чтобы в карточке операции показать банк/файл.
+  const importsRaw = await db.getMeta("statement_imports", []);
+  const importsByBatch = new Map(
+    (Array.isArray(importsRaw) ? importsRaw : [])
+      .filter((i) => i && i.id)
+      .map((i) => [i.id, i])
+  );
 
   const monthTx = sortBudgetTransactions(
     transactions.filter((t) => monthOf(t.date) === key)
-  ).map((t) => decorateBudgetTransaction(t, categoriesById));
+  ).map((t) => decorateBudgetTransaction(t, categoriesById, importsByBatch));
 
   const limitsSorted = limits
     .map((l) => ({
@@ -497,10 +533,61 @@ async function updateBudgetTransaction(id, body) {
   return decorateBudgetTransaction(row, categoriesById);
 }
 
+/**
+ * Восстановить удалённую операцию (кнопка «Отменить» после удаления/свайпа):
+ * возвращает операцию с прежними полями и снимает пометку «удалено» в индексе выписок.
+ */
+async function restoreBudgetTransaction(body) {
+  const b = body || {};
+  const data = validateBudgetTransaction(
+    { type: b.type, amount: b.amount, date: b.date, category_id: b.category_id, note: b.note },
+    { today: todayStr() }
+  );
+  const categories = await listBudgetCategories();
+  const categoriesById = new Map(categories.map((c) => [Number(c.id), c]));
+  const cat = categoriesById.get(Number(data.category_id));
+  if (!cat) throw new Error("422: категория не найдена");
+  if (cat.kind !== data.type) throw new Error("422: категория не подходит к типу операции");
+
+  const row = {
+    ...data,
+    time: b.time || null,
+    source: b.source || "manual",
+    external_id: b.external_id || null,
+    import_batch: b.import_batch || null,
+    created_at: b.created_at || new Date().toISOString(),
+    rule: b.rule || null,
+    auto_rule: b.auto_rule ?? null,
+  };
+  if (b.id !== undefined && b.id !== null) {
+    const wanted = Number(b.id);
+    if (Number.isFinite(wanted) && !(await db.getOne("budget_transactions", wanted))) row.id = wanted;
+  }
+  row.id = await db.put("budget_transactions", row);
+  // Если операция из выписки была помечена удалённой — снимаем пометку.
+  if (row.external_id) {
+    const opRow = await db.getOne("statement_ops", row.external_id);
+    if (opRow && opRow.dismissed) {
+      delete opRow.dismissed;
+      await db.put("statement_ops", opRow);
+    }
+  }
+  await db.setMeta("budget_updated", new Date().toISOString());
+  return decorateBudgetTransaction(row, categoriesById);
+}
+
 async function deleteBudgetTransaction(id) {
   const existing = await db.getOne("budget_transactions", id);
   if (!existing) throw new Error("404: budget transaction not found");
   await db.del("budget_transactions", id);
+  // Операция из выписки: помечаем в индексе, чтобы повторный импорт её не вернул.
+  if (existing.external_id) {
+    const row = await db.getOne("statement_ops", existing.external_id);
+    if (row) {
+      row.dismissed = true;
+      await db.put("statement_ops", row);
+    }
+  }
   return { deleted: true, id: Number(id) };
 }
 
@@ -815,6 +902,9 @@ export async function localApiRequest(path, options = {}) {
   if (p === "/api/budget/transactions" && method === "POST") {
     return createBudgetTransaction(body || {});
   }
+  if (p === "/api/budget/transactions/restore" && method === "POST") {
+    return restoreBudgetTransaction(body || {});
+  }
   const budgetTxMatch = /^\/api\/budget\/transactions\/(\d+)$/.exec(p);
   if (budgetTxMatch && method === "PATCH") {
     return updateBudgetTransaction(Number(budgetTxMatch[1]), body || {});
@@ -829,6 +919,18 @@ export async function localApiRequest(path, options = {}) {
   }
   if (budgetCatMatch && method === "DELETE") {
     return deleteBudgetCategory(Number(budgetCatMatch[1]));
+  }
+
+  // --- аналитика брокерского счёта (Т-Инвестиции) ---
+  if (p === "/api/broker/analytics" && method === "GET") {
+    const store = await loadStore();
+    return buildBrokerAnalytics({
+      store,
+      transactions: await db.getAll("budget_transactions"),
+      categories: await listBudgetCategories(),
+      months: Number(u.searchParams.get("months") || 12) || 12,
+      endMonth: u.searchParams.get("month"),
+    });
   }
 
   if (p === "/api/budget/limits" && method === "POST") return setBudgetLimit(body || {});

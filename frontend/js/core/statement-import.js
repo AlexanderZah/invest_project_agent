@@ -136,8 +136,11 @@ function opKey(op) {
  * Что добавится, а что уже есть.
  * @param {Array<{date:string,direction:string,amount:number,external_id?:string}>} existing
  * @param {Array} stmtOps
+ * @param {{skipSimilar?:boolean, bank?:string|null, dismissed?:Set<string>|null}} [options]
+ *   dismissed — внешние id операций, которые пользователь удалил вручную:
+ *   повторный импорт их не возвращает.
  */
-export function planOperations(existing, stmtOps, { skipSimilar = true, bank = null } = {}) {
+export function planOperations(existing, stmtOps, { skipSimilar = true, bank = null, dismissed = null } = {}) {
   const existingIds = new Set((existing || []).map((o) => o.external_id).filter(Boolean));
   // «Похожие» ищем только среди ручных/старых операций (без external_id):
   // импортированные операции сверяются по id, а операции другого банка с той же
@@ -166,6 +169,10 @@ export function planOperations(existing, stmtOps, { skipSimilar = true, bank = n
   const duplicates = [];
   for (const op of stmtOps || []) {
     const k = opKey(op);
+    if (op.external_id && dismissed && dismissed.has(op.external_id)) {
+      duplicates.push({ op, reason: "dismissed" });
+      continue;
+    }
     if (op.external_id && existingIds.has(op.external_id)) {
       take(bankCounts, k);
       duplicates.push({ op, reason: "id" });
@@ -270,15 +277,46 @@ function budgetExistingOps(ops) {
 
 async function computeBudgetPart(statement, options, skipSimilar) {
   const categories = await listBudgetCategories();
-  const existing = budgetExistingOps(await db.getAll("budget_transactions"));
+  const txRows = await db.getAll("budget_transactions");
+  const existing = budgetExistingOps(txRows);
+  // Операции, удалённые пользователем вручную, повторный импорт не возвращает.
+  const dismissed = new Set(
+    (await db.getAll("statement_ops")).filter((r) => r.dismissed).map((r) => r.external_id)
+  );
   const plan = planOperations(existing, statement.operations, {
     skipSimilar,
     bank: statementSource(statement),
+    dismissed,
   });
   const freshSet = new Set(plan.fresh);
 
+  // Повторная загрузка выписки: уже импортированные операции сверяем с новыми
+  // правилами классификации. Категорию меняем только у автоматических операций
+  // (auto_rule задан) — правки пользователя и ручной выбор категории в превью
+  // не трогаем. Если новая выписка больше не подходит под правило — операция
+  // удаляется (как и при сверке переводов).
+  const txByExt = new Map();
+  for (const t of txRows) if (t.external_id) txByExt.set(t.external_id, t);
+  const reclassify = [];
+  const pendingRemovals = [];
+  for (const dup of plan.duplicates) {
+    if (dup.reason !== "id") continue;
+    const op = dup.op;
+    const tx = txByExt.get(op.external_id);
+    if (!tx || tx.auto_rule === null || tx.auto_rule === undefined) continue;
+    const def = Number(defaultCategoryId(op.rule, op.direction, categories) || 0);
+    const needKind = op.direction === "in" ? "income" : "expense";
+    if (!def) {
+      pendingRemovals.push({ op, tx });
+      continue;
+    }
+    const sameCategory = Number(tx.category_id) === def && tx.type === needKind;
+    if (sameCategory && (tx.rule || null) === (op.rule || null)) continue;
+    reclassify.push({ op, tx });
+  }
+
   const groupMap = new Map();
-  for (const op of plan.fresh) {
+  const touchGroup = (op, kind) => {
     if (!groupMap.has(op.group)) {
       const info = IMPORT_RULES[op.rule] || { title: op.rule };
       groupMap.set(op.group, {
@@ -287,14 +325,19 @@ async function computeBudgetPart(statement, options, skipSimilar) {
         direction: op.direction,
         title: info.title || op.rule,
         count: 0,
+        fresh: 0,
+        updates: 0,
         total: 0,
         sample: op.note || "",
       });
     }
     const g = groupMap.get(op.group);
     g.count += 1;
+    g[kind] += 1;
     g.total = round2(g.total + Number(op.amount || 0));
-  }
+  };
+  for (const op of plan.fresh) touchGroup(op, "fresh");
+  for (const { op } of reclassify) touchGroup(op, "updates");
 
   const mapping = {};
   const groups = [...groupMap.values()].map((g) => {
@@ -310,6 +353,13 @@ async function computeBudgetPart(statement, options, skipSimilar) {
   for (const op of plan.fresh) {
     if (mapping[op.group]) toImport += 1;
     else skipped += 1;
+  }
+  const updates = [];
+  const removals = [...pendingRemovals];
+  for (const item of reclassify) {
+    // «Не импортировать» для группы обновлений = удалить автоматическую операцию
+    if (mapping[item.op.group]) updates.push(item);
+    else removals.push(item);
   }
 
   return {
@@ -327,10 +377,13 @@ async function computeBudgetPart(statement, options, skipSimilar) {
       fresh: plan.fresh.length,
       duplicates: plan.duplicates.length,
       to_import: toImport,
+      updates: updates.length,
+      removed: removals.length,
       skipped,
     },
     fresh: plan.fresh,
     freshSet,
+    reclassify: [...updates, ...removals],
   };
 }
 
@@ -486,6 +539,7 @@ async function recordImport(rec) {
     counts: rec.counts,
     budget: rec.budget || null,
     restore: rec.restore || null,
+    reclassify: rec.reclassify || null,
     account_id: rec.account_id ?? null,
     account_name: rec.account_name ?? null,
   });
@@ -553,6 +607,10 @@ async function reconcileTransferRules({ batchId, now }) {
 
   const isBudgetRule = (rule) => rule === "transfer_other" || rule === "transfer_nastya";
   for (const { row, oldRule, newRule } of changed) {
+    if (row.dismissed) {
+      row.rule = newRule;
+      continue;
+    }
     const tx = txByExt.get(row.external_id);
     const wasBudget = isBudgetRule(oldRule);
     const willBudget = isBudgetRule(newRule);
@@ -691,6 +749,7 @@ async function applySavings(statement, options) {
 
   // Кроме вклада переводы другим людям и оплаты идут в бюджет (та же партия — отмена общая)
   let budget = null;
+  let reclassifyHistory = null;
   if (statement.also_budget) {
     const part = await computeBudgetPart(statement, options, skipSimilar);
     const inserted = await insertBudgetOps({
@@ -700,11 +759,15 @@ async function applySavings(statement, options) {
       statement,
       batchId,
       now,
+      reclassify: part.reclassify,
     });
+    reclassifyHistory = inserted.history;
     budget = {
       added: inserted.added,
       duplicates: part.counts.duplicates,
       skipped: inserted.skipped,
+      updated: inserted.updated,
+      removed: inserted.removed,
     };
   }
 
@@ -712,8 +775,9 @@ async function applySavings(statement, options) {
   await reconcileTransferRules({ batchId, now });
 
   const counts = { added, duplicates: plan.duplicates.length, skipped: 0 };
+  const budgetChanged = budget && (budget.added > 0 || budget.updated > 0 || budget.removed > 0);
   // пустой импорт (всё уже есть) в историю не пишем
-  if (added > 0 || (budget && budget.added > 0)) {
+  if (added > 0 || budgetChanged) {
     await recordImport({
       batchId,
       at: now,
@@ -723,6 +787,7 @@ async function applySavings(statement, options) {
       counts,
       budget,
       restore,
+      reclassify: reclassifyHistory,
       account_id: Number(target.id),
       account_name: target.name || "",
     });
@@ -753,7 +818,7 @@ function resolveBudgetCategory(byId, categories, op, custom) {
   return categoryId;
 }
 
-async function insertBudgetOps({ ops, categories, mapping, statement, batchId, now }) {
+async function insertBudgetOps({ ops, categories, mapping, statement, batchId, now, reclassify = [] }) {
   const byId = new Map(categories.map((c) => [Number(c.id), c]));
   const custom = mapping && typeof mapping === "object" ? mapping : null;
   let added = 0;
@@ -765,6 +830,10 @@ async function insertBudgetOps({ ops, categories, mapping, statement, batchId, n
       continue;
     }
     const needKind = op.direction === "in" ? "income" : "expense";
+    // Категория выбрана пользователем в превью (не по умолчанию) — считаем ручной:
+    // повторный импорт по новым правилам её не перепишет.
+    const def = Number(defaultCategoryId(op.rule, op.direction, categories) || 0);
+    const manualCategory = !!custom && Number(custom[op.group] || 0) !== def;
     await db.put("budget_transactions", {
       type: needKind,
       amount: round2(op.amount),
@@ -777,11 +846,47 @@ async function insertBudgetOps({ ops, categories, mapping, statement, batchId, n
       import_batch: batchId,
       created_at: now,
       rule: op.rule || null,
-      auto_rule: op.rule || null,
+      auto_rule: manualCategory ? null : op.rule || null,
     });
     added += 1;
   }
-  return { added, skipped };
+
+  // Пересчёт категорий уже импортированных операций по новым правилам.
+  // Для отмены импорта запоминаем, что изменили (и что удалили).
+  const history = { changed: [], removed: [] };
+  let updated = 0;
+  let removed = 0;
+  for (const { op, tx } of reclassify || []) {
+    const categoryId = resolveBudgetCategory(byId, categories, op, custom);
+    if (!categoryId) {
+      history.removed.push({ ...tx });
+      await db.del("budget_transactions", tx.id);
+      removed += 1;
+      continue;
+    }
+    const needKind = op.direction === "in" ? "income" : "expense";
+    const nextRule = op.rule || null;
+    if (Number(tx.category_id) !== Number(categoryId) || tx.type !== needKind) {
+      history.changed.push({
+        id: tx.id,
+        category_id: tx.category_id,
+        type: tx.type,
+        rule: tx.rule ?? null,
+        auto_rule: tx.auto_rule ?? null,
+      });
+      tx.category_id = Number(categoryId);
+      tx.type = needKind;
+      tx.rule = nextRule;
+      tx.auto_rule = nextRule;
+      await db.put("budget_transactions", tx);
+      updated += 1;
+    } else if ((tx.rule || null) !== nextRule) {
+      tx.rule = nextRule;
+      tx.auto_rule = nextRule;
+      await db.put("budget_transactions", tx);
+    }
+  }
+  return { added, skipped, updated, removed, history };
 }
 
 async function applyBudget(statement, options) {
@@ -798,6 +903,7 @@ async function applyBudget(statement, options) {
     statement,
     batchId,
     now,
+    reclassify: part.reclassify,
   });
 
   await saveStatementOps(statement, { batchId, now });
@@ -807,8 +913,10 @@ async function applyBudget(statement, options) {
     added: inserted.added,
     duplicates: part.counts.duplicates,
     skipped: inserted.skipped,
+    updated: inserted.updated,
+    removed: inserted.removed,
   };
-  if (inserted.added > 0) {
+  if (inserted.added > 0 || inserted.updated > 0 || inserted.removed > 0) {
     await recordImport({
       batchId,
       at: now,
@@ -816,6 +924,7 @@ async function applyBudget(statement, options) {
       statement,
       target: "budget",
       counts,
+      reclassify: inserted.history,
     });
   }
   return { imported: true, batch_id: batchId, target: "budget", counts };
@@ -854,6 +963,26 @@ export async function undoStatementImport(batchId) {
     await db.del("statement_ops", r.external_id);
   }
 
+  // вернуть категории операций, пересчитанных повторным импортом, и удалённые им операции
+  let restored = 0;
+  const hist = rec.reclassify || null;
+  if (hist) {
+    for (const ch of hist.changed || []) {
+      const tx = await db.getOne("budget_transactions", ch.id);
+      if (!tx) continue;
+      tx.category_id = ch.category_id;
+      tx.type = ch.type;
+      if (ch.rule !== undefined) tx.rule = ch.rule;
+      if (ch.auto_rule !== undefined) tx.auto_rule = ch.auto_rule;
+      await db.put("budget_transactions", tx);
+      restored += 1;
+    }
+    for (const row of hist.removed || []) {
+      await db.put("budget_transactions", { ...row });
+      restored += 1;
+    }
+  }
+
   let removedAccount = false;
   const r = rec.restore;
   if (r) {
@@ -879,7 +1008,7 @@ export async function undoStatementImport(batchId) {
     IMPORTS_KEY,
     list.filter((i) => i.id !== batchId)
   );
-  return { undone: true, batch_id: batchId, removed, removed_account: removedAccount };
+  return { undone: true, batch_id: batchId, removed, removed_account: removedAccount, restored };
 }
 
 

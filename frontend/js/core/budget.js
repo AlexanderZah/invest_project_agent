@@ -37,10 +37,12 @@ export const DEFAULT_BUDGET_CATEGORIES = [
   { kind: "expense", name: "Платёж по кредиту", icon: "🏦", color: "#f97316", group: "Кредиты" },
   { kind: "expense", name: "Переводы людям", icon: "👥", color: "#818cf8", group: "Переводы" },
   { kind: "expense", name: "Перевод Насте", icon: "💗", color: "#f472b6", group: "Переводы" },
+  { kind: "expense", name: "Пополнение брокерского счёта", icon: "📈", color: "#a78bfa", group: "Инвестиции" },
   { kind: "expense", name: "Другое", icon: "📦", color: "#64748b", group: "Прочее" },
   { kind: "income", name: "Зарплата", icon: "💼", color: "#22c55e", group: "Доход" },
   { kind: "income", name: "Подработка", icon: "🛠️", color: "#38bdf8", group: "Доход" },
   { kind: "income", name: "Инвестиции", icon: "📈", color: "#a78bfa", group: "Доход" },
+  { kind: "income", name: "Вывод с брокерского счёта", icon: "📉", color: "#94a3b8", group: "Доход" },
   { kind: "income", name: "Проценты по вкладам", icon: "🏛️", color: "#2dd4bf", group: "Доход" },
   { kind: "income", name: "Кэшбэк", icon: "🪙", color: "#eab308", group: "Доход" },
   { kind: "income", name: "Подарки", icon: "🎁", color: "#f472b6", group: "Доход" },
@@ -52,7 +54,8 @@ export const DEFAULT_BUDGET_CATEGORIES = [
 
 // Версия набора предустановленных категорий: при повышении в существующую базу
 // добавляются только недостающие категории (свои и архивные не трогаем).
-export const BUDGET_CATEGORIES_VERSION = 2;
+// v3: «Пополнение брокерского счёта» (расход) и «Вывод с брокерского счёта» (доход).
+export const BUDGET_CATEGORIES_VERSION = 3;
 
 // ---------- Месяцы ----------
 
@@ -107,7 +110,7 @@ export function validateBudgetTransaction(body = {}, { today = todayStr() } = {}
   if (!Number.isFinite(categoryId) || categoryId <= 0) {
     throw new Error("422: не выбрана категория");
   }
-  const note = String(body.note ?? "").trim().slice(0, 200);
+  const note = String(body.note ?? "").trim().slice(0, 500);
   return {
     type,
     amount: Math.round(amount * 100) / 100,

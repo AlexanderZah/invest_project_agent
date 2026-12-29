@@ -99,6 +99,24 @@ function toast(msg, ms = 2500) {
   el._t = setTimeout(() => el.classList.remove("visible"), ms);
 }
 
+/** Тост с кнопкой действия (например, «Отменить» после удаления). */
+function toastUndo(msg, onUndo, ms = 8000) {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.innerHTML = `<span>${escapeHtml(msg)}</span><button type="button" class="toast-action">Отменить</button>`;
+  el.classList.add("visible");
+  clearTimeout(el._t);
+  const btn = el.querySelector(".toast-action");
+  if (btn) {
+    btn.addEventListener("click", () => {
+      el.classList.remove("visible");
+      clearTimeout(el._t);
+      onUndo();
+    });
+  }
+  el._t = setTimeout(() => el.classList.remove("visible"), ms);
+}
+
 function fmtXirr(xirr_pct, period_days) {
   if (xirr_pct !== null && xirr_pct !== undefined) {
     const cls = Number(xirr_pct) >= 0 ? "positive" : "negative";
@@ -2936,6 +2954,7 @@ async function loadBudget() {
     budgetData = data;
     renderBudget();
     if (budgetView === "reports") await loadBudgetReports();
+    if (budgetView === "broker") await loadBroker();
   } catch (e) {
     toast("Ошибка загрузки бюджета: " + e.message);
   }
@@ -2961,7 +2980,7 @@ function renderBudgetMonthLabel() {
 }
 
 function setBudgetView(view) {
-  budgetView = ["operations", "limits", "reports"].includes(view) ? view : "operations";
+  budgetView = ["operations", "limits", "reports", "broker"].includes(view) ? view : "operations";
   document.querySelectorAll("#budget-subtabs [data-budget-view]").forEach((btn) => {
     const active = btn.dataset.budgetView === budgetView;
     btn.classList.toggle("active", active);
@@ -2971,6 +2990,7 @@ function setBudgetView(view) {
     operations: "budget-operations-view",
     limits: "budget-limits-view",
     reports: "budget-reports-view",
+    broker: "budget-broker-view",
   };
   for (const [key, id] of Object.entries(map)) {
     const el = document.getElementById(id);
@@ -2978,6 +2998,7 @@ function setBudgetView(view) {
   }
   if (budgetView !== "operations") closeBudgetForm();
   if (budgetView === "reports") loadBudgetReports();
+  if (budgetView === "broker") loadBroker();
 }
 
 function shiftBudgetMonth(delta) {
@@ -3063,11 +3084,86 @@ function setBudgetFormType(type, categoryId = null) {
   renderBudgetCategoryPicker();
 }
 
+function findBudgetTx(id) {
+  return (
+    ((budgetData && budgetData.transactions) || []).find((t) => Number(t.id) === Number(id)) ||
+    null
+  );
+}
+
+/** Источник операции в карточке: банк/выписка/файл или «вручную». */
+function renderBudgetTxSource(tx) {
+  const el = document.getElementById("budget-tx-source");
+  if (!el) return;
+  if (!tx) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  el.hidden = false;
+  if (tx.source && tx.source !== "manual") {
+    const bits = [];
+    if (tx.source_title) bits.push(escapeHtml(tx.source_title));
+    if (tx.import_title) bits.push(escapeHtml(tx.import_title));
+    if (tx.import_at) bits.push(escapeHtml(fmtDateTime(tx.import_at)));
+    if (tx.import_file) bits.push(escapeHtml(tx.import_file));
+    el.innerHTML = `<b>Загружено из выписки:</b> ${bits.join(" · ")}`;
+  } else {
+    el.innerHTML = "<b>Источник:</b> добавлено вручную";
+  }
+}
+
+// Кнопка «Назад» на Android закрывает модальные окна, а не приложение:
+// при открытии окна добавляем запись в историю, при закрытии — убираем.
+const modalHistory = { tx: false, stmt: false };
+
+function pushModalHistory(kind) {
+  if (modalHistory[kind]) return;
+  modalHistory[kind] = true;
+  try {
+    history.pushState({ divcashModal: kind }, "");
+  } catch (e) {
+    modalHistory[kind] = false;
+  }
+}
+
+function popModalHistory(kind) {
+  if (!modalHistory[kind]) return;
+  modalHistory[kind] = false;
+  try {
+    history.back();
+  } catch (e) {
+    // ignore
+  }
+}
+
+window.addEventListener("popstate", () => {
+  if (modalHistory.tx) {
+    modalHistory.tx = false;
+    closeBudgetForm();
+  }
+  if (modalHistory.stmt) {
+    modalHistory.stmt = false;
+    closeStatementModal();
+  }
+});
+
 function openBudgetForm(type, tx = null) {
-  const form = document.getElementById("budget-tx-form");
-  if (!form) return;
+  const modal = document.getElementById("budget-tx-modal");
+  if (!modal) return;
+  pushModalHistory("tx");
   budgetEditingId = tx ? Number(tx.id) : null;
   const formType = tx ? tx.type : type === "income" ? "income" : "expense";
+  const titleEl = document.getElementById("budget-tx-modal-title");
+  if (titleEl) {
+    titleEl.textContent = tx
+      ? tx.type === "income"
+        ? "Карточка дохода"
+        : "Карточка расхода"
+      : formType === "income"
+        ? "Новый доход"
+        : "Новый расход";
+  }
   document.getElementById("budget-tx-amount").value = tx ? tx.amount : "";
   const defaultDate = budgetMonth === currentMonthKey() ? todayStr() : `${budgetMonth}-01`;
   document.getElementById("budget-tx-date").value = tx ? tx.date : defaultDate;
@@ -3075,18 +3171,24 @@ function openBudgetForm(type, tx = null) {
   document.getElementById("budget-tx-submit").textContent = tx ? "Сохранить" : "Добавить";
   document.getElementById("budget-tx-cancel").hidden = false;
   document.getElementById("budget-tx-delete").hidden = !tx;
-  form.hidden = false;
+  renderBudgetTxSource(tx);
+  modal.hidden = false;
+  document.body.classList.add("modal-open");
   setBudgetFormType(formType, tx ? Number(tx.category_id) : null);
-  form.scrollIntoView({ behavior: "smooth", block: "start" });
+  // Клавиатуру сразу показываем только для новой операции, чтобы карточка
+  // уже существующей открывалась целиком (комментарий и источник видны).
   const amountInput = document.getElementById("budget-tx-amount");
-  if (amountInput) amountInput.focus({ preventScroll: true });
+  if (amountInput && !tx) amountInput.focus({ preventScroll: true });
 }
 
 function closeBudgetForm() {
   budgetEditingId = null;
   budgetFormCategoryId = null;
-  const form = document.getElementById("budget-tx-form");
-  if (form) form.hidden = true;
+  const modal = document.getElementById("budget-tx-modal");
+  if (modal) modal.hidden = true;
+  const stmt = document.getElementById("statement-modal");
+  if (!stmt || stmt.hidden) document.body.classList.remove("modal-open");
+  popModalHistory("tx");
 }
 
 async function submitBudgetTransaction(e) {
@@ -3124,22 +3226,173 @@ async function submitBudgetTransaction(e) {
   }
 }
 
+/** Восстановить только что удалённую операцию (кнопка «Отменить» в тосте). */
+async function restoreBudgetTx(tx) {
+  if (!tx) return;
+  try {
+    await api("/api/budget/transactions/restore", {
+      method: "POST",
+      body: JSON.stringify({
+        id: tx.id,
+        type: tx.type,
+        amount: tx.amount,
+        date: tx.date,
+        time: tx.time || null,
+        category_id: tx.category_id,
+        note: tx.note || "",
+        source: tx.source || "manual",
+        external_id: tx.external_id || null,
+        import_batch: tx.import_batch || null,
+        created_at: tx.created_at || null,
+        rule: tx.rule || null,
+        auto_rule: tx.auto_rule ?? null,
+      }),
+    });
+    toast("Операция восстановлена");
+    await loadBudget();
+    loadSummary();
+  } catch (err) {
+    toast("Ошибка: " + err.message);
+  }
+}
+
+/** Удалить операцию по id (из карточки или свайпом) с возможностью отменить. */
+async function deleteBudgetTx(id) {
+  const tx = findBudgetTx(id);
+  if (!tx) return;
+  try {
+    await api(`/api/budget/transactions/${id}`, { method: "DELETE" });
+    toastUndo("Операция удалена", () => restoreBudgetTx(tx));
+    if (Number(budgetEditingId) === Number(id)) closeBudgetForm();
+    await loadBudget();
+    loadSummary();
+  } catch (err) {
+    toast("Ошибка: " + err.message);
+  }
+}
+
 async function deleteBudgetTransaction() {
   if (!budgetEditingId) return;
   const id = budgetEditingId;
   const btn = document.getElementById("budget-tx-delete");
   if (btn) btn.disabled = true;
   try {
-    await api(`/api/budget/transactions/${id}`, { method: "DELETE" });
-    toast("Операция удалена");
-    closeBudgetForm();
-    await loadBudget();
-    loadSummary();
-  } catch (err) {
-    toast("Ошибка: " + err.message);
+    await deleteBudgetTx(id);
   } finally {
     if (btn) btn.disabled = false;
   }
+}
+
+// --- Свайп по операции: влево открывает «Удалить», сильный свайп удаляет сразу ---
+
+const TX_SWIPE_REVEAL = 92;
+const TX_SWIPE_DELETE = 140;
+
+function closeTxSwipes(except = null) {
+  document.querySelectorAll("#budget-tx-list .tx-swipe.open").forEach((wrap) => {
+    if (wrap === except) return;
+    wrap.classList.remove("open");
+    const row = wrap.querySelector(".tx-row");
+    if (row) row.style.transform = "";
+  });
+}
+
+function initBudgetTxSwipe(list) {
+  let active = null;
+  let suppressClick = false;
+
+  list.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (e.target.closest(".tx-swipe-delete")) return;
+    const wrap = e.target.closest(".tx-swipe");
+    if (!wrap) return;
+    const row = wrap.querySelector(".tx-row");
+    if (!row) return;
+    active = {
+      wrap,
+      row,
+      id: wrap.dataset.txSwipe,
+      startX: e.clientX,
+      startY: e.clientY,
+      dx: 0,
+      lastDx: 0,
+      moved: false,
+      skipped: false,
+      wasOpen: wrap.classList.contains("open"),
+    };
+  });
+
+  list.addEventListener("pointermove", (e) => {
+    if (!active || active.skipped) return;
+    const dx = e.clientX - active.startX;
+    const dy = e.clientY - active.startY;
+    if (!active.moved && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+      active.skipped = true;
+      return;
+    }
+    // Пользователь явно скроллит по вертикали — не мешаем свайпу строки
+    if (Math.abs(dy) > 24 && Math.abs(dy) > Math.abs(dx) * 1.5) {
+      active.wrap.classList.remove("dragging");
+      active.row.style.transition = "";
+      active.row.style.transform = active.wasOpen ? `translateX(-${TX_SWIPE_REVEAL}px)` : "";
+      active = null;
+      return;
+    }
+    if (Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy)) active.moved = true;
+    if (!active.moved) return;
+    active.wrap.classList.add("dragging");
+    const base = active.wasOpen ? -TX_SWIPE_REVEAL : 0;
+    active.dx = base + dx;
+    active.lastDx = dx;
+    active.row.style.transition = "none";
+    const clamped = Math.max(-TX_SWIPE_DELETE - 30, Math.min(0, active.dx));
+    active.row.style.transform = `translateX(${clamped}px)`;
+  });
+
+  const finish = (ev) => {
+    if (!active) return;
+    const { wrap, row, moved, id, wasOpen, startX, lastDx } = active;
+    active = null;
+    wrap.classList.remove("dragging");
+    row.style.transition = "";
+    if (!moved) return;
+    suppressClick = true;
+    // Итоговое смещение — по координате pointerup (последний pointermove может
+    // не дойти до конечной точки жеста)
+    const clientDx =
+      ev && ev.type === "pointerup" && typeof ev.clientX === "number"
+        ? ev.clientX - startX
+        : lastDx;
+    const dx = (wasOpen ? -TX_SWIPE_REVEAL : 0) + clientDx;
+    if (dx <= -TX_SWIPE_DELETE) {
+      row.style.transform = "";
+      wrap.classList.remove("open");
+      deleteBudgetTx(id);
+      return;
+    }
+    if (dx <= -TX_SWIPE_REVEAL / 2) {
+      closeTxSwipes(wrap);
+      wrap.classList.add("open");
+      row.style.transform = `translateX(-${TX_SWIPE_REVEAL}px)`;
+    } else {
+      wrap.classList.remove("open");
+      row.style.transform = "";
+    }
+  };
+  list.addEventListener("pointerup", finish);
+  list.addEventListener("pointercancel", finish);
+
+  // После свайпа гасим следующий click, чтобы не открыть карточку/не удалить случайно
+  list.addEventListener(
+    "click",
+    (e) => {
+      if (!suppressClick) return;
+      suppressClick = false;
+      e.stopPropagation();
+      e.preventDefault();
+    },
+    true
+  );
 }
 
 // --- Список операций по дням ---
@@ -3211,17 +3464,21 @@ function renderBudgetTransactions() {
           const color = t.category_color || "#64748b";
           const subParts = [];
           if (t.time) subParts.push(t.time);
+          if (t.source && t.source !== "manual" && t.source_title) subParts.push(t.source_title);
           if (t.note) subParts.push(t.note);
           const sub = subParts.join(" · ");
           return `
-            <button type="button" class="tx-row" data-budget-tx="${t.id}">
-              <span class="tx-icon" style="border-color:${escapeHtml(color)}66;background:${escapeHtml(color)}22">${escapeHtml(t.category_icon || "📦")}</span>
-              <span class="tx-main">
-                <span class="tx-cat">${escapeHtml(t.category_name || "Без категории")}</span>
-                ${sub ? `<span class="tx-note muted-small">${escapeHtml(sub)}</span>` : ""}
-              </span>
-              <span class="tx-amount ${isIncome ? "positive" : "negative"}">${isIncome ? "+" : "−"}${fmtMoney(t.amount)}</span>
-            </button>
+            <div class="tx-swipe" data-tx-swipe="${t.id}">
+              <button type="button" class="tx-swipe-delete" data-budget-tx-delete="${t.id}" tabindex="-1">Удалить</button>
+              <button type="button" class="tx-row" data-budget-tx="${t.id}">
+                <span class="tx-icon" style="border-color:${escapeHtml(color)}66;background:${escapeHtml(color)}22">${escapeHtml(t.category_icon || "📦")}</span>
+                <span class="tx-main">
+                  <span class="tx-cat">${escapeHtml(t.category_name || "Без категории")}</span>
+                  ${sub ? `<span class="tx-note muted-small">${escapeHtml(sub)}</span>` : ""}
+                </span>
+                <span class="tx-amount ${isIncome ? "positive" : "negative"}">${isIncome ? "+" : "−"}${fmtMoney(t.amount)}</span>
+              </button>
+            </div>
           `;
         })
         .join("");
@@ -3793,6 +4050,274 @@ function renderBudgetTrendChart(rowsInput) {
   });
 }
 
+// ---------- Брокерский счёт (Т-Инвестиции): аналитика ----------
+
+let brokerData = null;
+
+async function loadBroker() {
+  if (!document.getElementById("broker-summary")) return;
+  try {
+    brokerData = await api(`/api/broker/analytics?months=12&month=${encodeURIComponent(budgetMonth)}`);
+    renderBroker();
+  } catch (e) {
+    toast("Ошибка аналитики брокера: " + e.message);
+  }
+}
+
+function renderBroker() {
+  const sumEl = document.getElementById("broker-summary");
+  if (!sumEl || !brokerData) return;
+  const t = brokerData.totals || {};
+  const b = brokerData.budget || {};
+  const apiStats = brokerData.api || {};
+  const topups = b.topups || {};
+  const apiDep = apiStats.deposits || {};
+  const apiWd = apiStats.withdrawals || {};
+  const pnlPct = t.pnl_pct === null || t.pnl_pct === undefined ? "" : ` (${fmtSignedPct(t.pnl_pct)})`;
+  const xirrText = t.xirr_pct === null || t.xirr_pct === undefined ? "—" : fmtPct(t.xirr_pct);
+  const months = Number(brokerData.months_count) || 12;
+  sumEl.innerHTML = `
+    <div class="card metric-card">
+      <h3>Пополнено по выпискам</h3>
+      <div class="value">${fmtMoney(topups.total)}</div>
+      <div class="row"><span>За ${months} мес · ${Number(topups.count) || 0} оп.</span><span>≈ ${fmtMoney(topups.avg_monthly)}/мес</span></div>
+    </div>
+    <div class="card metric-card">
+      <h3>Пополнения (Т-Инвестиции)</h3>
+      <div class="value positive">${fmtMoney(apiDep.total)}</div>
+      <div class="row"><span>Выводы за период</span><span>${fmtMoney(apiWd.total)}</span></div>
+    </div>
+    <div class="card metric-card">
+      <h3>Портфели сейчас</h3>
+      <div class="value">${fmtMoney(t.value)}</div>
+      <div class="row"><span>Внесено (нетто, всё время)</span><span>${fmtMoney(t.net_invested)}</span></div>
+    </div>
+    <div class="card metric-card">
+      <h3>Результат</h3>
+      <div class="value ${changeClass(t.pnl)}">${fmtSignedMoney(t.pnl)}${pnlPct}</div>
+      <div class="row"><span>XIRR</span><span>${xirrText}</span></div>
+    </div>
+    <div class="card metric-card">
+      <h3>Выплаты и доход</h3>
+      <div class="value">${fmtMoney(t.received_income)}</div>
+      <div class="row"><span>Прогноз дохода, 12 мес</span><span>${fmtMoney(t.forward_income)}</span></div>
+    </div>
+  `;
+  renderBrokerChart(b.by_month || [], apiStats.by_month || []);
+  renderBrokerAccounts();
+  renderBrokerTrades();
+}
+
+/** Столбчатая диаграмма пополнений: по выпискам банка и по данным Т-Инвестиций. */
+function renderBrokerChart(budgetRows, apiRows) {
+  const svg = document.getElementById("broker-chart");
+  const wrap = document.getElementById("broker-chart-wrap");
+  const empty = document.getElementById("broker-chart-empty");
+  if (!svg || !wrap || !empty) return;
+  const apiByMonth = new Map((apiRows || []).map((r) => [r.month, Number(r.deposits) || 0]));
+  const rows = (budgetRows || []).map((r) => ({
+    month: r.month,
+    topups: Number(r.topups) || 0,
+    deposits: apiByMonth.get(r.month) || 0,
+  }));
+  const hasData = rows.some((r) => r.topups > 0 || r.deposits > 0);
+  if (!rows.length || !hasData) {
+    svg.innerHTML = "";
+    wrap.hidden = true;
+    empty.hidden = false;
+    return;
+  }
+  wrap.hidden = false;
+  empty.hidden = true;
+
+  const W = 800;
+  const H = 240;
+  const PAD = { top: 16, right: 16, bottom: 34, left: 56 };
+  const innerW = W - PAD.left - PAD.right;
+  const innerH = H - PAD.top - PAD.bottom;
+  const maxValue = Math.max(...rows.map((r) => Math.max(r.topups, r.deposits)), 1);
+  const maxY = maxValue * 1.1;
+  const slot = innerW / rows.length;
+  const barW = Math.min(slot * 0.34, 26);
+  const xAt = (i) => PAD.left + slot * (i + 0.5);
+  const yAt = (v) => PAD.top + innerH - (v / maxY) * innerH;
+
+  let gridSvg = "";
+  for (let i = 0; i <= 4; i++) {
+    const py = yAt((maxY * i) / 4);
+    gridSvg += `<line class="chart-grid" x1="${PAD.left}" y1="${py}" x2="${W - PAD.right}" y2="${py}" />`;
+    gridSvg += `<text class="chart-axis-label" x="${PAD.left - 6}" y="${py + 4}" text-anchor="end">${fmtShortMoney((maxY * i) / 4)}</text>`;
+  }
+
+  let barsSvg = "";
+  let labelsSvg = "";
+  const labelStep = rows.length > 12 ? 2 : 1;
+  rows.forEach((r, i) => {
+    const cx = xAt(i);
+    const base = yAt(0);
+    if (r.topups > 0) {
+      const y = yAt(r.topups);
+      barsSvg += `<rect class="chart-bar-broker" x="${cx - barW - 1}" y="${y}" width="${barW}" height="${Math.max(1, base - y)}" rx="3" />`;
+    }
+    if (r.deposits > 0) {
+      const y = yAt(r.deposits);
+      barsSvg += `<rect class="chart-bar-income" x="${cx + 1}" y="${y}" width="${barW}" height="${Math.max(1, base - y)}" rx="3" />`;
+    }
+    if (i % labelStep === 0) {
+      labelsSvg += `<text class="chart-axis-label" x="${cx}" y="${H - 10}" text-anchor="middle">${fmtMonthShort(r.month)}</text>`;
+    }
+  });
+  svg.innerHTML = `${gridSvg}${barsSvg}${labelsSvg}`;
+
+  attachIndexHover(svg, {
+    count: rows.length,
+    xAt,
+    W,
+    H,
+    PAD,
+    render: (i) => {
+      const r = rows[i];
+      return {
+        x: xAt(i),
+        y: yAt(Math.max(r.topups, r.deposits)),
+        guide: true,
+        marker: false,
+        title: fmtMonthTitle(r.month),
+        lines: [
+          `По выпискам: ${fmtShortMoney(r.topups)} ₽`,
+          `Т-Инвестиции: ${fmtShortMoney(r.deposits)} ₽`,
+        ],
+      };
+    },
+  });
+}
+
+function renderBrokerAccounts() {
+  const el = document.getElementById("broker-accounts");
+  if (!el) return;
+  const accs = (brokerData && brokerData.accounts) || [];
+  if (!accs.length) {
+    el.innerHTML = `<div class="card"><div class="muted-small">Портфели Т-Инвестиций ещё не загружены — нажмите «Обновить» в шапке или добавьте токен в настройках.</div></div>`;
+    return;
+  }
+  el.innerHTML = accs
+    .map((a) => {
+      const pnlPct =
+        a.pnl_pct === null || a.pnl_pct === undefined ? "" : ` (${fmtSignedPct(a.pnl_pct)})`;
+      const xirrText = a.xirr_pct === null || a.xirr_pct === undefined ? "—" : fmtPct(a.xirr_pct);
+      return `
+        <div class="card broker-account">
+          <div class="broker-account-head">
+            <b>${escapeHtml(a.name)}</b>
+            <span class="tag">${escapeHtml(a.type_title || "")}</span>
+          </div>
+          <div class="row"><span>Стоимость</span><span>${fmtMoney(a.value)}</span></div>
+          <div class="row"><span>Внесено (нетто)</span><span>${fmtMoney(a.net_invested)}</span></div>
+          <div class="row"><span>Результат</span><span class="${changeClass(a.pnl)}">${fmtSignedMoney(a.pnl)}${pnlPct}</span></div>
+          <div class="row"><span>Выплаты / прогноз дохода</span><span>${fmtMoney(a.received_income)} / ${fmtMoney(a.forward_income)}</span></div>
+          <div class="row"><span>XIRR / Forward Yield</span><span>${xirrText} / ${fmtPct(a.forward_yield_pct)}</span></div>
+        </div>`;
+    })
+    .join("");
+}
+
+function renderBrokerTrades() {
+  const el = document.getElementById("broker-trades");
+  if (!el) return;
+  const rows = (brokerData && brokerData.trades) || [];
+  if (!rows.length) {
+    el.innerHTML = `<div class="card"><div class="muted-small">Операций по счетам Т-Инвестиций пока нет.</div></div>`;
+    return;
+  }
+  const items = rows
+    .map((r) => {
+      const isIn =
+        r.type === "deposit" || r.type === "sell" || r.type === "dividend" || r.type === "coupon";
+      const cls = isIn ? "positive" : "negative";
+      const sign = isIn ? "+" : "−";
+      const sub = [r.account, r.type_title].filter(Boolean).join(" · ");
+      return `
+        <div class="broker-trade-row">
+          <span class="broker-trade-date muted-small">${escapeHtml(fmtDate(r.date))}</span>
+          <span class="broker-trade-main">
+            <span>${escapeHtml(r.ticker ? `${r.ticker} · ${r.name}` : r.type_title || "Операция")}</span>
+            <span class="muted-small">${escapeHtml(sub)}</span>
+          </span>
+          <span class="broker-trade-amt ${cls}">${sign}${fmtMoney(Math.abs(Number(r.amount) || 0))}</span>
+        </div>`;
+    })
+    .join("");
+  el.innerHTML = `<div class="card broker-trades">${items}</div>`;
+}
+
+// ---------- Свайпы: смена месяца в «Бюджете» и переключение вкладок ----------
+
+const TAB_ORDER = ["dashboard", "instruments", "savings", "budget", "calendar", "calculator", "settings"];
+
+function currentTabName() {
+  const btn = document.querySelector(".tabs button.active");
+  return btn ? btn.dataset.tab : "dashboard";
+}
+
+function initSwipeNav() {
+  const main = document.querySelector("main");
+  if (!main) return;
+  let start = null;
+  const ignoreTarget = (t) => {
+    if (!t || typeof t.closest !== "function") return true;
+    return !!t.closest(
+      "input, textarea, select, .modal, .table-wrap, .chart-wrap, .statement-groups, .category-picker, .subtabs, .tx-swipe, [data-no-swipe]"
+    );
+  };
+  main.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length !== 1 || document.body.classList.contains("modal-open")) {
+        start = null;
+        return;
+      }
+      if (ignoreTarget(e.target)) {
+        start = null;
+        return;
+      }
+      const touch = e.touches[0];
+      start = { x: touch.clientX, y: touch.clientY, tab: currentTabName() };
+    },
+    { passive: true }
+  );
+  main.addEventListener(
+    "touchend",
+    (e) => {
+      if (!start) return;
+      const touch = e.changedTouches && e.changedTouches[0];
+      const s = start;
+      start = null;
+      if (!touch) return;
+      const dx = touch.clientX - s.x;
+      const dy = touch.clientY - s.y;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+      const dir = dx < 0 ? 1 : -1; // свайп влево — вперёд
+      if (s.tab === "budget") {
+        shiftBudgetMonth(dir);
+        return;
+      }
+      const idx = TAB_ORDER.indexOf(s.tab);
+      if (idx < 0) return;
+      const next = TAB_ORDER[idx + dir];
+      if (next) activateTab(next);
+    },
+    { passive: true }
+  );
+}
+
+// Esc закрывает модальные окна (карточка операции, импорт выписки)
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!document.body.classList.contains("modal-open")) return;
+  closeBudgetForm();
+  closeStatementModal();
+});
+
 function initBudget() {
   const prev = document.getElementById("budget-prev-month");
   if (prev) prev.addEventListener("click", () => shiftBudgetMonth(-1));
@@ -3860,12 +4385,31 @@ function initBudget() {
   const txList = document.getElementById("budget-tx-list");
   if (txList) {
     txList.addEventListener("click", (e) => {
+      const delBtn = e.target.closest("[data-budget-tx-delete]");
+      if (delBtn) {
+        deleteBudgetTx(delBtn.dataset.budgetTxDelete);
+        return;
+      }
       const row = e.target.closest("[data-budget-tx]");
       if (!row || !budgetData) return;
-      const tx = (budgetData.transactions || []).find(
-        (t) => Number(t.id) === Number(row.dataset.budgetTx)
-      );
+      // Если строка открыта свайпом — тап по ней просто закрывает свайп
+      const wrap = row.closest(".tx-swipe");
+      if (wrap && wrap.classList.contains("open")) {
+        closeTxSwipes();
+        return;
+      }
+      const tx = findBudgetTx(row.dataset.budgetTx);
       if (tx) openBudgetForm(tx.type, tx);
+    });
+    initBudgetTxSwipe(txList);
+  }
+
+  const txModal = document.getElementById("budget-tx-modal");
+  if (txModal) {
+    txModal.addEventListener("click", (e) => {
+      if (e.target.closest("[data-budget-tx-close]") || e.target.closest("#budget-tx-close")) {
+        closeBudgetForm();
+      }
     });
   }
   const limitForm = document.getElementById("budget-limit-form");
@@ -4004,6 +4548,7 @@ function renderStatementFormats() {
 function openStatementModal() {
   const modal = document.getElementById("statement-modal");
   if (!modal) return;
+  pushModalHistory("stmt");
   resetStatementState();
   setStatementStatus("");
   modal.hidden = false;
@@ -4017,6 +4562,7 @@ function closeStatementModal() {
   const modal = document.getElementById("statement-modal");
   if (modal) modal.hidden = true;
   document.body.classList.remove("modal-open");
+  popModalHistory("stmt");
 }
 
 async function loadStatementImports() {
@@ -4052,6 +4598,8 @@ function renderStatementImports() {
             b && b.added ? `в бюджет +${b.added}` : "",
             c.duplicates ? `дублей ${c.duplicates}` : "",
             c.skipped ? `пропущено ${c.skipped}` : "",
+            c.updated || (b && b.updated) ? `обновлено категорий ${(c.updated || 0) + ((b && b.updated) || 0)}` : "",
+            c.removed || (b && b.removed) ? `удалено по правилам ${(c.removed || 0) + ((b && b.removed) || 0)}` : "",
           ].filter(Boolean);
           return `
             <div class="row statement-import-row">
@@ -4237,11 +4785,13 @@ function statementBudgetGroupsHtml(part) {
           })
           .join("");
       const sample = g.sample ? ` · ${escapeHtml(String(g.sample).slice(0, 60))}` : "";
+      const bits = [`${g.count} оп.`, fmtMoney(g.total)];
+      if (g.updates) bits.push(`обновить категорию: ${g.updates}`);
       return `
         <div class="statement-group">
           <div class="statement-group-info">
             <b>${escapeHtml(g.title)}${g.direction === "in" ? " (доход)" : " (расход)"}</b>
-            <span class="muted-small">${g.count} оп. · ${fmtMoney(g.total)}${sample}</span>
+            <span class="muted-small">${bits.join(" · ")}${sample}</span>
           </div>
           <select data-statement-group="${escapeHtml(g.key)}">${options}</select>
         </div>`;
@@ -4301,7 +4851,18 @@ function statementPreviewHtml(p) {
     p.target === "budget"
       ? c.to_import || 0
       : (c.fresh || 0) + (budgetCounts ? budgetCounts.to_import || 0 : 0);
-  const canImport = toImport > 0;
+  const updates =
+    (p.target === "budget" ? c.updates || 0 : 0) + (budgetCounts ? budgetCounts.updates || 0 : 0);
+  const removed =
+    (p.target === "budget" ? c.removed || 0 : 0) + (budgetCounts ? budgetCounts.removed || 0 : 0);
+  const totalToApply = toImport + updates;
+  const canImport = totalToApply > 0 || removed > 0;
+  const applyLabel =
+    totalToApply > 0
+      ? `Импортировать ${totalToApply}`
+      : removed > 0
+        ? `Применить (удалить ${removed})`
+        : "Нечего импортировать";
   const periodText = fmtStatementPeriod(s.period);
   return `
     <div class="card statement-card">
@@ -4312,6 +4873,21 @@ function statementPreviewHtml(p) {
       <div class="row"><span>Операций в выписке</span><span>${c.total || 0}</span></div>
       <div class="row"><span>Новых</span><span class="positive">${c.fresh || 0}</span></div>
       <div class="row"><span>Уже есть (дубли)</span><span>${c.duplicates || 0}</span></div>
+      ${
+        updates
+          ? `<div class="row"><span>Обновят категорию по новым правилам</span><span class="positive">${updates}</span></div>`
+          : ""
+      }
+      ${
+        removed
+          ? `<div class="row"><span>Будет удалено по новым правилам</span><span>${removed}</span></div>`
+          : ""
+      }
+      ${
+        updates || removed
+          ? `<div class="muted-small statement-hint">Повторная загрузка выписки пересчитывает категории уже импортированных операций по текущим правилам: ручные правки не меняются, «не импортировать» для группы удалит автоматические операции.</div>`
+          : ""
+      }
       ${p.target === "budget" && c.skipped ? `<div class="row"><span>Пропустить по правилам</span><span>${c.skipped}</span></div>` : ""}
       ${
         p.transfer_matching &&
@@ -4342,9 +4918,7 @@ function statementPreviewHtml(p) {
       ${statementTargetHtml(p)}
       ${ops.length ? `<details class="statement-ops"><summary>Список операций (${ops.length})</summary><div class="statement-ops-list">${statementOpsHtml(p)}</div></details>` : ""}
       <div class="toolbar statement-actions">
-        <button type="button" id="statement-apply" class="primary" ${canImport ? "" : "disabled"}>${
-    canImport ? `Импортировать ${toImport}` : "Нечего импортировать"
-  }</button>
+        <button type="button" id="statement-apply" class="primary" ${canImport ? "" : "disabled"}>${escapeHtml(applyLabel)}</button>
         <button type="button" data-statement-close>Отмена</button>
       </div>
     </div>
@@ -4354,12 +4928,24 @@ function statementPreviewHtml(p) {
 function statementResultHtml() {
   const r = statementState.result;
   const where = r.target === "savings" ? `во вклад «${escapeHtml(r.account_name || "")}»` : "в бюджет";
+  const updated = (r.counts.updated || 0) + ((r.budget && r.budget.updated) || 0);
+  const removed = (r.counts.removed || 0) + ((r.budget && r.budget.removed) || 0);
   return `
     <div class="card statement-result">
       <h3>Импорт выполнен</h3>
       <div class="row"><span>Добавлено ${where}</span><span class="positive">${r.counts.added || 0}</span></div>
       <div class="row"><span>Пропущено дублей</span><span>${r.counts.duplicates || 0}</span></div>
       ${r.counts.skipped ? `<div class="row"><span>Пропущено по правилам</span><span>${r.counts.skipped}</span></div>` : ""}
+      ${
+        updated
+          ? `<div class="row"><span>Обновлено категорий по новым правилам</span><span class="positive">${updated}</span></div>`
+          : ""
+      }
+      ${
+        removed
+          ? `<div class="row"><span>Удалено по новым правилам</span><span>${removed}</span></div>`
+          : ""
+      }
       ${
         r.budget
           ? `<div class="row"><span>Также добавлено в бюджет</span><span class="positive">${r.budget.added || 0}</span></div>`
@@ -4413,12 +4999,22 @@ async function applyStatementImportUi() {
     });
     statementState.result = result;
     const budgetAdded = (result.budget && result.budget.added) || 0;
+    const updated =
+      (result.counts.updated || 0) + ((result.budget && result.budget.updated) || 0);
+    const removed =
+      (result.counts.removed || 0) + ((result.budget && result.budget.removed) || 0);
+    const extra = [
+      updated ? `обновлено категорий: ${updated}` : "",
+      removed ? `удалено по правилам: ${removed}` : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
     toast(
-      result.target === "savings"
+      (result.target === "savings"
         ? `Добавлено во вклад: ${result.counts.added}${
             budgetAdded ? `, в бюджет: ${budgetAdded}` : ""
           }`
-        : `Добавлено в бюджет: ${result.counts.added}`,
+        : `Добавлено в бюджет: ${result.counts.added}`) + (extra ? ` · ${extra}` : ""),
       3500
     );
     renderStatement();
@@ -4519,6 +5115,7 @@ initInstTypeFilter();
 initSavings();
 initBudget();
 initStatements();
+initSwipeNav();
 
 const ready = isLocalMode() ? seedDefaults().catch(() => {}) : Promise.resolve();
 

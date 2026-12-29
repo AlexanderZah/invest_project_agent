@@ -728,6 +728,13 @@ await assert.rejects(async () => parseStatement(pagesOf(it(10, 10, "Просто
   assert.equal(cls("out", "Оплата в PROSTO TBK N.NOVGOROD RUS"), "groceries");
   assert.equal(cls("out", "Оплата в Vkusnoitochka_1 N.NOVGOROD RUS"), "cafe");
   assert.equal(cls("out", "Оплата в EVO_SUSHI OT VANYUSHI N.NOVGOROD RUS"), "cafe");
+  // Пополнение брокерского счёта / ИИС (Т-Инвестиции) — расход, а не «свой перевод»
+  assert.equal(cls("out", "Пополнение брокерского счета"), "broker");
+  assert.equal(cls("out", "Пополнение брокерского счета 5297879578"), "broker");
+  assert.equal(cls("in", "Вывод средств с брокерского счёта"), "broker");
+  assert.equal(cls("out", "Перевод в Т-Инвестиции"), "broker");
+  assert.equal(cls("out", "Пополнение ИИС"), "broker");
+  assert.equal(cls("out", "Перевод на брокерский счёт"), "broker");
 }
 
 // ---------- Новые форматы: закрытый счёт ДОМ.РФ, сберсчёт Сбера, справка Т-Банка ----------
@@ -973,10 +980,13 @@ console.log("[test-statements] парсеры форматов — OK");
   ]) {
     assert.ok(names.includes(want), "добавлена категория " + want);
   }
+  // v3: категории брокерского счёта (Т-Инвестиции)
+  assert.ok(names.includes("expense:Пополнение брокерского счёта"), "категория пополнения брокерского счёта");
+  assert.ok(names.includes("income:Вывод с брокерского счёта"), "категория вывода с брокерского счёта");
   assert.ok(names.includes("expense:Моя категория"), "свои категории не тронуты");
-  assert.equal(migrated.categories.length, 28, "18 старых + 9 новых + своя");
+  assert.equal(migrated.categories.length, 30, "18 старых + 11 новых + своя");
   const again = await req("/api/budget?month=2026-01");
-  assert.equal(again.categories.length, 28, "повторно категории не дублируются");
+  assert.equal(again.categories.length, 30, "повторно категории не дублируются");
 }
 
 // ---------- Импорт выписки по вкладу (ДОМ.РФ) ----------
@@ -1039,7 +1049,7 @@ const domImport = await req("/api/statements/import", {
   body: JSON.stringify({ statement: domStatement, options: { adjust: true, filename: "domrf.pdf" } }),
 });
 assert.deepEqual(domImport.counts, { added: 2, duplicates: 1, skipped: 0 });
-assert.deepEqual(domImport.budget, { added: 2, duplicates: 0, skipped: 1 }, "та же партия идёт и в бюджет");
+assert.deepEqual(domImport.budget, { added: 2, duplicates: 0, skipped: 1, updated: 0, removed: 0 }, "та же партия идёт и в бюджет");
 const janAfterDom = await req("/api/budget?month=2026-01");
 assert.equal(janAfterDom.transactions.length, 2, "в бюджете перевод человеку и перевод от человека");
 assert.equal(janAfterDom.summary.income, "2000.00");
@@ -1078,7 +1088,7 @@ const domImport2 = await req("/api/statements/import", {
 });
 assert.equal(domImport2.counts.added, 0);
 assert.equal(domImport2.counts.duplicates, 3);
-assert.deepEqual(domImport2.budget, { added: 0, duplicates: 2, skipped: 1 });
+assert.deepEqual(domImport2.budget, { added: 0, duplicates: 2, skipped: 1, updated: 0, removed: 0 });
 assert.equal((await req("/api/savings")).accounts[0].operations.length, 3, "повторный импорт ничего не добавил");
 
 // ---------- Импорт выписки по карте → бюджет (СберБанк) ----------
@@ -1106,7 +1116,7 @@ const sberImport = await req("/api/statements/import", {
   method: "POST",
   body: JSON.stringify({ statement: sberStatement, options: { filename: "sber.pdf" } }),
 });
-assert.deepEqual(sberImport.counts, { added: 2, duplicates: 0, skipped: 1 });
+assert.deepEqual(sberImport.counts, { added: 2, duplicates: 0, skipped: 1, updated: 0, removed: 0 });
 const jan = await req("/api/budget?month=2026-01");
 assert.equal(jan.transactions.length, 4, "2 из выписки по вкладу + 2 из Сбера");
 assert.equal(jan.summary.income, "7000.00", "2 000 от человека + 5 000 зарплата");
@@ -1166,7 +1176,7 @@ const tbankImport = await req("/api/statements/import", {
   method: "POST",
   body: JSON.stringify({ statement: tbankStatement, options: { filename: "tbank.pdf" } }),
 });
-assert.deepEqual(tbankImport.counts, { added: 3, duplicates: 0, skipped: 1 });
+assert.deepEqual(tbankImport.counts, { added: 3, duplicates: 0, skipped: 1, updated: 0, removed: 0 });
 
 const ozonStatement = parseStatement(ozonPages());
 const ozonPreview = await req("/api/statements/preview", {
@@ -1179,7 +1189,7 @@ const ozonImport = await req("/api/statements/import", {
   method: "POST",
   body: JSON.stringify({ statement: ozonStatement }),
 });
-assert.deepEqual(ozonImport.counts, { added: 1, duplicates: 0, skipped: 1 });
+assert.deepEqual(ozonImport.counts, { added: 1, duplicates: 0, skipped: 1, updated: 0, removed: 0 });
 
 assert.equal((await req("/api/statements/imports")).length, 4, "пустые повторные импорты в историю не пишутся");
 
@@ -1250,7 +1260,7 @@ assert.ok(janRestored.transactions.some((t) => t.source === "sber" && t.time));
     body: JSON.stringify({ statement: st, options: { filename: "domrf-closed.pdf" } }),
   });
   assert.equal(imp.counts.added, 5);
-  assert.deepEqual(imp.budget, { added: 4, duplicates: 0, skipped: 1 }, "ЖКХ, проценты и два перевода без пары");
+  assert.deepEqual(imp.budget, { added: 4, duplicates: 0, skipped: 1, updated: 0, removed: 0 }, "ЖКХ, проценты и два перевода без пары");
   const closed = (await req("/api/savings")).accounts.find(
     (a) => a.account_number === "40817810000690032629"
   );
@@ -1302,7 +1312,7 @@ assert.ok(janRestored.transactions.some((t) => t.source === "sber" && t.time));
     body: JSON.stringify({ statement: st, options: { filename: "sber-savings.pdf" } }),
   });
   assert.equal(imp.counts.added, 4);
-  assert.deepEqual(imp.budget, { added: 2, duplicates: 0, skipped: 2 });
+  assert.deepEqual(imp.budget, { added: 2, duplicates: 0, skipped: 2, updated: 0, removed: 0 });
   const acc = (await req("/api/savings")).accounts.find(
     (a) => a.account_number === "40817810042004246257"
   );
@@ -1419,7 +1429,7 @@ assert.ok(janRestored.transactions.some((t) => t.source === "sber" && t.time));
     method: "POST",
     body: JSON.stringify({ statement: sberSt }),
   });
-  assert.deepEqual(p2.counts, { total: 2, fresh: 2, duplicates: 0, to_import: 0, skipped: 2 });
+  assert.deepEqual(p2.counts, { total: 2, fresh: 2, duplicates: 0, to_import: 0, updates: 0, removed: 0, skipped: 2 });
   const i2 = await req("/api/statements/import", {
     method: "POST",
     body: JSON.stringify({ statement: sberSt, options: { filename: "s.pdf" } }),
@@ -1521,4 +1531,228 @@ assert.ok(janRestored.transactions.some((t) => t.source === "sber" && t.time));
   assert.equal(pTb2.counts.fresh, 1);
 }
 
+// ---------- Пополнение брокерского счёта, пересчёт категорий при повторном импорте, аналитика ----------
+{
+  const dbx = await import("../../frontend/js/core/db.js");
+  const plainStatement = ({ bank, format, target = "budget", ops, extra = {} }) => ({
+    format,
+    bank,
+    bankTitle: bank === "tbank" ? "Т-Банк" : bank === "sber" ? "СберБанк" : bank,
+    title: "Тестовая выписка",
+    target,
+    account: {
+      number: "1",
+      label: null,
+      owner: "Тестовый Пользователь",
+      currency: "RUB",
+      opened_at: null,
+    },
+    period: { from: "2026-09-01", to: "2026-09-30" },
+    balances: { opening: null, closing: null, income_total: null, expense_total: null },
+    operations: ops.map((o, i) => ({
+      date: o.date,
+      time: o.time || null,
+      op_id: null,
+      amount: o.amount,
+      direction: o.direction,
+      balance_after: null,
+      bank_category: null,
+      note: o.note,
+      external_id: o.external_id || `${bank}:${i}`,
+    })),
+    warnings: [],
+    ...extra,
+  });
+
+  // 1) Т-Банк: пополнение брокерского счёта — расход, вывод — доход
+  const tbSt = plainStatement({
+    bank: "tbank",
+    format: "tbank_account",
+    ops: [
+      { date: "2026-09-05", direction: "out", amount: 50000, note: "Пополнение брокерского счета", external_id: "tbank:br1" },
+      { date: "2026-09-06", direction: "out", amount: 3000, note: "Пополнение брокерского счета", external_id: "tbank:br2" },
+      { date: "2026-09-07", direction: "in", amount: 1000, note: "Вывод средств с брокерского счёта", external_id: "tbank:br3" },
+      { date: "2026-09-08", direction: "out", amount: 700, note: "Оплата в PYATEROCHKA 1", external_id: "tbank:br4" },
+    ],
+  });
+  const pBr = await req("/api/statements/preview", {
+    method: "POST",
+    body: JSON.stringify({ statement: tbSt }),
+  });
+  assert.equal(pBr.counts.to_import, 4);
+  const gBr = Object.fromEntries(pBr.groups.map((g) => [g.key, g]));
+  const brokCat = pBr.categories.find((c) => c.id === gBr["broker:out"].category_id);
+  assert.equal(brokCat.name, "Пополнение брокерского счёта");
+  assert.equal(brokCat.kind, "expense", "пополнение брокерского счёта — расход");
+  const wdCat = pBr.categories.find((c) => c.id === gBr["broker:in"].category_id);
+  assert.equal(wdCat.name, "Вывод с брокерского счёта");
+  assert.equal(wdCat.kind, "income");
+  const impBr = await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: tbSt, options: { filename: "tb-broker.pdf" } }),
+  });
+  assert.equal(impBr.counts.added, 4);
+  assert.equal(impBr.counts.updated, 0);
+  assert.equal(impBr.counts.removed, 0);
+
+  const sep = await req("/api/budget?month=2026-09");
+  const topups = sep.transactions.filter((t) => t.category_name === "Пополнение брокерского счёта");
+  assert.equal(topups.length, 2, "оба пополнения брокерского счёта — расходы с новой категорией");
+  assert.ok(sep.transactions.some((t) => t.type === "income" && t.category_name === "Вывод с брокерского счёта"));
+  const shop = sep.transactions.find((t) => t.external_id === "tbank:br4");
+  assert.equal(shop.category_name, "Продукты");
+  assert.equal(shop.source_title, "Т-Банк", "источник операции — банк выписки");
+
+  // 2) Аналитика брокерского счёта: пополнения за период по выпискам
+  const brok = await req("/api/broker/analytics?months=12&month=2026-09");
+  assert.equal(brok.budget.topups.total, "53000.00");
+  assert.equal(brok.budget.topups.count, 2);
+  assert.equal(brok.budget.withdrawals.total, "1000.00");
+  const sepRow = brok.budget.by_month.find((r) => r.month === "2026-09");
+  assert.equal(sepRow.topups, "53000.00");
+  assert.equal(sepRow.net, "52000.00");
+  assert.equal(brok.budget.recent[0].date, "2026-09-06", "последние пополнения — сверху");
+  assert.equal(brok.budget.recent[0].source, "tbank");
+  assert.ok(Array.isArray(brok.accounts) && Array.isArray(brok.trades));
+  assert.equal(brok.totals.value, "0.00", "без синхронизации портфелей нет");
+
+  // 3) Повторный импорт: дублей нет, категория авто-операции обновляется по новым правилам
+  const other = sep.categories.find((c) => c.kind === "expense" && c.name === "Другое");
+  const rawShop = await dbx.getOne("budget_transactions", shop.id);
+  rawShop.category_id = other.id;
+  rawShop.rule = "other_expense";
+  rawShop.auto_rule = "other_expense";
+  await dbx.put("budget_transactions", rawShop);
+
+  const pRe = await req("/api/statements/preview", {
+    method: "POST",
+    body: JSON.stringify({ statement: tbSt }),
+  });
+  assert.equal(pRe.counts.fresh, 0, "новых операций нет");
+  assert.equal(pRe.counts.duplicates, 4);
+  assert.equal(pRe.counts.updates, 1, "«Пятерочка» обновит категорию по новым правилам");
+  assert.equal(pRe.counts.removed, 0);
+  const gRe = Object.fromEntries(pRe.groups.map((g) => [g.key, g]));
+  assert.equal(gRe["groceries:out"].updates, 1);
+  assert.equal(gRe["groceries:out"].fresh, 0);
+
+  const impRe = await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: tbSt, options: { filename: "tb-broker.pdf" } }),
+  });
+  assert.equal(impRe.counts.added, 0, "дублей не добавилось");
+  assert.equal(impRe.counts.updated, 1, "категория пересчитана");
+  const sep2 = await req("/api/budget?month=2026-09");
+  assert.equal(sep2.transactions.length, 4, "количество операций не изменилось");
+  assert.equal(
+    sep2.transactions.find((t) => t.external_id === "tbank:br4").category_name,
+    "Продукты",
+    "категория пересчитана по новым правилам"
+  );
+
+  // 4) Отмена повторного импорта возвращает прежнюю категорию
+  const undRe = await req("/api/statements/undo", {
+    method: "POST",
+    body: JSON.stringify({ batch_id: impRe.batch_id }),
+  });
+  assert.equal(undRe.removed, 0);
+  assert.equal(undRe.restored, 1, "пересчитанная категория возвращена");
+  const sep3 = await req("/api/budget?month=2026-09");
+  assert.equal(sep3.transactions.length, 4);
+  assert.equal(sep3.transactions.find((t) => t.external_id === "tbank:br4").category_name, "Другое");
+
+  // 5) Ручная правка категории не перетирается повторным импортом
+  await req(`/api/budget/transactions/${shop.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ category_id: other.id }),
+  });
+  const impManual = await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: tbSt, options: { filename: "tb-broker.pdf" } }),
+  });
+  assert.equal(impManual.counts.updated, 0, "правка пользователя не перетёрта");
+  const sep4 = await req("/api/budget?month=2026-09");
+  assert.equal(sep4.transactions.find((t) => t.external_id === "tbank:br4").category_name, "Другое");
+
+  // 6) Операция, которая по новым правилам должна быть пропущена, удаляется автоматически
+  const skipSt = plainStatement({
+    bank: "sber",
+    format: "sber_account",
+    ops: [
+      {
+        date: "2026-09-10",
+        direction: "out",
+        amount: 222,
+        note: "Осуществление операции перевода",
+        external_id: "sber:sk1",
+      },
+    ],
+  });
+  const impSkip = await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: skipSt }),
+  });
+  assert.equal(impSkip.counts.added, 0, "свой перевод пропускается");
+  // Имитируем автоматическую операцию, созданную старыми правилами
+  const peopleCat = sep.categories.find((c) => c.kind === "expense" && c.name === "Переводы людям");
+  await dbx.put("budget_transactions", {
+    type: "expense",
+    amount: 222,
+    date: "2026-09-10",
+    category_id: peopleCat.id,
+    note: "Осуществление операции перевода",
+    source: "sber",
+    external_id: "sber:sk1",
+    import_batch: null,
+    created_at: new Date().toISOString(),
+    rule: "transfer_other",
+    auto_rule: "transfer_other",
+  });
+  const pSkip = await req("/api/statements/preview", {
+    method: "POST",
+    body: JSON.stringify({ statement: skipSt }),
+  });
+  assert.equal(pSkip.counts.removed, 1, "операция больше не подходит под правила — будет удалена");
+  const impSkip2 = await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: skipSt }),
+  });
+  assert.equal(impSkip2.counts.removed, 1);
+  const sep5 = await req("/api/budget?month=2026-09");
+  assert.ok(!sep5.transactions.some((t) => t.external_id === "sber:sk1"), "авто-операция удалена");
+  assert.equal(sep5.transactions.length, 4);
+
+  // 7) Удалённая вручную операция выписки не возвращается повторным импортом,
+  //    а «Отменить» после удаления восстанавливает её
+  const topup50 = sep5.transactions.find(
+    (t) => t.category_name === "Пополнение брокерского счёта" && t.amount === "50000.00"
+  );
+  await req(`/api/budget/transactions/${topup50.id}`, { method: "DELETE" });
+  const idxDel = (await req("/api/export")).data.statement_ops.find((r) => r.external_id === "tbank:br1");
+  assert.equal(idxDel.dismissed, true, "удалённая операция помечена в индексе выписок");
+  const pDel = await req("/api/statements/preview", {
+    method: "POST",
+    body: JSON.stringify({ statement: tbSt }),
+  });
+  assert.equal(pDel.counts.fresh, 0, "удалённая вручную операция не возвращается");
+  const impDel = await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: tbSt }),
+  });
+  assert.equal(impDel.counts.added, 0);
+  const restored = await req("/api/budget/transactions/restore", {
+    method: "POST",
+    body: JSON.stringify(topup50),
+  });
+  assert.equal(restored.category_name, "Пополнение брокерского счёта");
+  assert.equal(restored.amount, "50000.00");
+  assert.equal(restored.source, "tbank");
+  const idxRest = (await req("/api/export")).data.statement_ops.find((r) => r.external_id === "tbank:br1");
+  assert.ok(!idxRest.dismissed, "пометка «удалено» снята после восстановления");
+  const pRest = await req("/api/statements/preview", {
+    method: "POST",
+    body: JSON.stringify({ statement: tbSt }),
+  });
+  assert.equal(pRest.counts.fresh, 0, "после восстановления это снова дубль");
+}
 console.log("[test-statements] OK: PDF-экстрактор, 7 форматов выписок, сверка переводов, импорт, дедупликация, отмена");
