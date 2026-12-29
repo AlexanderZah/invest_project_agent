@@ -1295,6 +1295,60 @@ assert.ok(janRestored.transactions.some((t) => t.source === "sber" && t.time));
   );
 }
 
+// ---------- Проценты по вкладам берутся из операций (выписки), а не из модели ----------
+{
+  const st = parseStatement(domrfClosedPages());
+  const imp = await req("/api/statements/import", {
+    method: "POST",
+    body: JSON.stringify({ statement: st, options: { filename: "domrf-closed-2.pdf" } }),
+  });
+  assert.equal(imp.counts.added, 5);
+  const closed = (await req("/api/savings")).accounts.find(
+    (a) => a.account_number === "40817810000690032629"
+  );
+  assert.ok(closed, "счёт закрытого вклада создан");
+  // 30.04.2026 «Уплата процентов по Накопительному счёту» = 100,50 ₽
+  assert.equal(closed.paid_interest_from_ops, "100.50", "проценты из операции выписки");
+  assert.equal(closed.paid_interest_ops_count, 1);
+  assert.equal(closed.paid_interest, "100.50", "получено процентов = операциям, а не модели по ставке");
+  assert.equal(closed.paid_interest_year, "100.50", "проценты этого года");
+  assert.ok(
+    closed.operations.some((o) => o.is_interest && o.amount === "100.50"),
+    "операция помечена как процент"
+  );
+  const sumBefore = (await req("/api/savings")).summary;
+  assert.equal(sumBefore.paid_interest_from_archived, "0.00", "пока счёт есть — архивных процентов нет");
+  assert.ok(Number(sumBefore.paid_interest) >= 100.5, "проценты попали в сводку");
+
+  // Закрытый вклад с нулевым остатком удаляем — история процентов остаётся
+  // (индекс выписок statement_ops, дедупликация по external_id)
+  await req(`/api/savings/${closed.id}`, { method: "DELETE" });
+  const sumAfter = (await req("/api/savings")).summary;
+  assert.equal(sumAfter.paid_interest_from_archived, "100.50", "проценты удалённого вклада из индекса выписок");
+  assert.equal(
+    Number(sumAfter.paid_interest),
+    Number(sumBefore.paid_interest),
+    "«получено процентов» не изменилось после удаления вклада"
+  );
+  assert.equal(
+    Number(sumAfter.paid_interest_year),
+    Number(sumBefore.paid_interest_year),
+    "проценты этого года тоже сохранились"
+  );
+  assert.ok(
+    !(await req("/api/savings")).accounts.some((a) => a.account_number === "40817810000690032629"),
+    "счёт удалён"
+  );
+
+  // Отмена импорта выписки убирает и архивные проценты
+  await req("/api/statements/undo", {
+    method: "POST",
+    body: JSON.stringify({ batch_id: imp.batch_id }),
+  });
+  const sumUndone = (await req("/api/savings")).summary;
+  assert.equal(sumUndone.paid_interest_from_archived, "0.00", "после отмены выписки проценты удалены");
+}
+
 {
   const st = parseStatement(sberSavingsPages());
   const preview = await req("/api/statements/preview", {

@@ -5,7 +5,7 @@ import * as db from "./db.js";
 import { createStore } from "./store.js";
 import { TinkoffClient } from "./tinkoff.js";
 import { getToken } from "./tokenStore.js";
-import { todayStr, dateOfDatetime } from "./dates.js";
+import { addDays, todayStr, dateOfDatetime } from "./dates.js";
 import { seedDefaults } from "./local-api.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -574,6 +574,95 @@ export async function takeSnapshots(snapshotDate = todayStr()) {
 }
 
 // ============================================================
+//  ДНЕВНЫЕ ЦЕНЫ (СВЕЧИ) ДЛЯ ИСТОРИИ СТОИМОСТИ ПОРТФЕЛЯ
+// ============================================================
+
+const CANDLE_CHUNK_DAYS = 360; // дневных свечей за запрос (лимит API — 500 свечей)
+const CANDLE_REQUEST_PAUSE_MS = 60;
+
+/**
+ * Загружает дневные цены (свечи) по инструментам, с которыми были сделки
+ * покупки/продажи: от первой сделки (или от последней загруженной свечи) до сегодня.
+ * Нужны, чтобы восстановить стоимость портфеля по истории операций
+ * (computePortfolioValueHistory в broker.js), не дожидаясь накопления снапшотов.
+ * Докачивает только недостающие даты — повторный запуск берёт хвост.
+ */
+export async function syncPriceHistory() {
+  const client = await makeClient();
+  const trades = await db.getAll("trades");
+  const instruments = await db.getAll("instruments");
+  const existing = await db.getAll("price_candles");
+  const today = todayStr();
+
+  // Первая сделка покупки/продажи по инструменту — раньше цены не нужны
+  const firstOpDate = new Map();
+  for (const t of trades) {
+    if (!t.instrument_id) continue;
+    if (t.trade_type !== "buy" && t.trade_type !== "sell") continue;
+    const d = dateOfDatetime(t.executed_at);
+    if (!d) continue;
+    const key = Number(t.instrument_id);
+    const cur = firstOpDate.get(key);
+    if (!cur || d < cur) firstOpDate.set(key, d);
+  }
+
+  // Уже загруженные свечи: instrument_id -> Map(date -> id строки)
+  const have = new Map();
+  for (const row of existing) {
+    const instId = Number(row.instrument_id);
+    if (!Number.isFinite(instId) || !row.date) continue;
+    if (!have.has(instId)) have.set(instId, new Map());
+    have.get(instId).set(String(row.date).slice(0, 10), row.id);
+  }
+
+  const stats = { instruments: 0, requests: 0, candles: 0, failed: 0 };
+
+  for (const inst of instruments) {
+    const instId = Number(inst.id);
+    const first = firstOpDate.get(instId);
+    if (!first || !inst.figi) continue;
+    const byDate = have.get(instId) || new Map();
+    const dates = [...byDate.keys()].sort();
+    const last = dates.length ? dates[dates.length - 1] : null;
+    let from = last ? addDays(last, 1) : first;
+    if (last && last < first) from = first;
+    if (from > today) continue;
+    stats.instruments += 1;
+
+    const seen = new Set(dates);
+    const rows = [];
+    while (from <= today) {
+      const toDate = addDays(from, CANDLE_CHUNK_DAYS);
+      const to = toDate > today ? today : toDate;
+      let candles;
+      try {
+        candles = await client.getCandles(inst.figi, from, to);
+        stats.requests += 1;
+      } catch (e) {
+        console.warn("Свечи", inst.ticker, from, to, e);
+        stats.failed += 1;
+        break;
+      }
+      for (const c of candles || []) {
+        const d = c && c.time ? dateOfDatetime(c.time) : null;
+        if (!d || d < from || d > to || seen.has(d)) continue;
+        const close = toNumber(c.close, 0);
+        if (!(close > 0)) continue;
+        seen.add(d);
+        rows.push({ instrument_id: instId, date: d, close });
+        stats.candles += 1;
+      }
+      from = addDays(to, 1);
+      await sleep(CANDLE_REQUEST_PAUSE_MS);
+    }
+    if (rows.length) await db.putMany("price_candles", rows);
+  }
+
+  await db.setMeta("last_sync_price_history", new Date().toISOString());
+  return stats;
+}
+
+// ============================================================
 //  ОБЩИЙ ЗАПУСК
 // ============================================================
 
@@ -603,6 +692,21 @@ export async function syncAll({ light = false } = {}) {
     const lastTrades = await db.getMeta("last_sync_trades");
     if (hoursSince(lastPayments, 12)) stages.push(["payments", syncPayments]);
     if (hoursSince(lastTrades, 1)) stages.push(["trades", syncTrades]);
+  }
+
+  // История стоимости по операциям: дневные цены докачиваем при полной
+  // синхронизации, если историю уже загружали (есть свечи) и сегодня не обновляли.
+  if (!light) {
+    try {
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      const candles = await db.getAll("price_candles");
+      const lastPricesSync = await db.getMeta("last_sync_price_history");
+      if (candles.length > 0 && dateOfDatetime(lastPricesSync) !== todayUtc) {
+        stages.push(["price_history", syncPriceHistory]);
+      }
+    } catch (e) {
+      // не критично — график останется на уже загруженных ценах
+    }
   }
 
   for (const [name, fn] of stages) {

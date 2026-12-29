@@ -9,7 +9,7 @@
 
 import { cashFlowSummary, computeForwardYield, computePortfolioXirr, q, xirr } from "./analytics.js";
 import { monthOf, normalizeMonth, shiftMonth } from "./budget.js";
-import { todayStr } from "./dates.js";
+import { addDays, dateOfDatetime, todayStr } from "./dates.js";
 
 export const BROKER_TOPUP_CATEGORY = "Пополнение брокерского счёта";
 export const BROKER_WITHDRAW_CATEGORY = "Вывод с брокерского счёта";
@@ -284,6 +284,233 @@ export function computeBrokerAccounts(store, today = todayStr()) {
   };
 }
 
+/**
+ * Сгруппировать дневной ряд {date -> value} в точки графика:
+ *  - period = "days"   — по дням за последние `days` дней;
+ *  - period = "months" — по месяцам (последний день месяца), до 24 месяцев;
+ *  - period = "years"  — по годам (последний день года), до 10 лет.
+ */
+function groupValuePoints(daily, { period = "days", days = 90, today = todayStr() } = {}) {
+  const mode = ["days", "months", "years"].includes(period) ? period : "days";
+  const dates = [...daily.keys()].sort();
+
+  const points = [];
+  if (mode === "days") {
+    const since = addDays(today, -(Number(days) || 90));
+    for (const d of dates) {
+      if (d < since) continue;
+      points.push({ date: d, label: d, value: q(daily.get(d), 2) });
+    }
+  } else {
+    const keyOf = (d) => (mode === "months" ? d.slice(0, 7) : d.slice(0, 4));
+    const lastOf = new Map();
+    for (const d of dates) lastOf.set(keyOf(d), d); // последняя дата периода
+    const keys = [...lastOf.keys()].sort();
+    const maxPoints = mode === "months" ? 24 : 10;
+    for (const k of keys.slice(-maxPoints)) {
+      const d = lastOf.get(k);
+      points.push({ date: d, label: k, value: q(daily.get(d), 2) });
+    }
+  }
+
+  return { period: mode, days: Number(days) || 90, points };
+}
+
+/**
+ * История стоимости портфеля по снапшотам синхронизации (запасной источник):
+ * значения по всем счетам суммируются по дате.
+ */
+export function computeBrokerValueHistory(
+  store,
+  { period = "days", days = 90, today = todayStr() } = {}
+) {
+  const snaps = [...((store && store.snapshots) || [])].sort((a, b) =>
+    a.snapshot_date < b.snapshot_date ? -1 : a.snapshot_date > b.snapshot_date ? 1 : Number(a.id) - Number(b.id)
+  );
+  const daily = new Map();
+  for (const s of snaps) {
+    const d = String(s.snapshot_date || "").slice(0, 10);
+    if (!d) continue;
+    daily.set(d, (daily.get(d) || 0) + (Number(s.total_value) || 0));
+  }
+  return groupValuePoints(daily, { period, days, today });
+}
+
+/**
+ * История стоимости портфеля, восстановленная по истории операций (без снапшотов):
+ *  - количество бумаг на каждый день — из сделок покупки/продажи (trades);
+ *  - цена бумаги на дату — дневные свечи Т-Инвестиций (price_candles);
+ *    по облигациям свечи в пунктах (% номинала) переводятся в рубли;
+ *  - между свечами (выходные/праздники) действует последняя известная цена.
+ *
+ * В стоимость входят только бумаги (как и в «Стоимость портфеля» по снапшотам);
+ * наличные и выплаты (купоны/дивиденды) в график не подмешиваются.
+ * Возвращает {period, days, source: "operations", points, missing_tickers, loaded_until}.
+ */
+export function computePortfolioValueHistory(
+  store,
+  { period = "days", days = 90, today = todayStr() } = {}
+) {
+  const instruments = new Map(((store && store.instruments) || []).map((i) => [Number(i.id), i]));
+  const trades = (store && store.trades) || [];
+  const priceRows = (store && store.priceCandles) || [];
+
+  // Цены: instrument_id -> Map(date -> цена за одну бумагу в рублях)
+  const pricesByInst = new Map();
+  let loadedUntil = null;
+  for (const row of priceRows) {
+    const instId = Number(row.instrument_id);
+    const date = String(row.date || "").slice(0, 10);
+    const close = Number(row.close);
+    if (!Number.isFinite(instId) || !date || !(close > 0)) continue;
+    const inst = instruments.get(instId);
+    let price = close;
+    if (inst && inst.type === "bond") {
+      const face = Number(inst.face_value);
+      if (!(face > 0)) continue; // без номинала цену облигации в рубли не перевести
+      price = (close / 100) * face;
+    }
+    if (!pricesByInst.has(instId)) pricesByInst.set(instId, new Map());
+    pricesByInst.get(instId).set(date, price);
+    if (!loadedUntil || date > loadedUntil) loadedUntil = date;
+  }
+
+  // Изменения количества бумаг по дням: покупка +quantity, продажа −quantity
+  const eventsByDate = new Map();
+  const lastAmortization = new Map(); // instrument_id -> дата последнего погашения
+  const lastTradeDate = new Map(); // instrument_id -> дата последней операции
+  for (const t of trades) {
+    if (!t.instrument_id) continue;
+    const instId = Number(t.instrument_id);
+    const d = t.executed_date || dateOfDatetime(t.executed_at);
+    if (!d) continue;
+    if (!lastTradeDate.has(instId) || d > lastTradeDate.get(instId)) lastTradeDate.set(instId, d);
+    if (t.trade_type === "amortization") {
+      if (!lastAmortization.has(instId) || d > lastAmortization.get(instId)) {
+        lastAmortization.set(instId, d);
+      }
+      continue;
+    }
+    if (t.trade_type !== "buy" && t.trade_type !== "sell") continue;
+    const qty = Number(t.quantity);
+    if (!Number.isFinite(instId) || !(qty > 0)) continue;
+    if (!eventsByDate.has(d)) eventsByDate.set(d, new Map());
+    const m = eventsByDate.get(d);
+    m.set(instId, (m.get(instId) || 0) + (t.trade_type === "buy" ? qty : -qty));
+  }
+  const eventDates = [...eventsByDate.keys()].sort();
+  if (!eventDates.length) {
+    return {
+      period,
+      days,
+      source: "operations",
+      points: [],
+      missing_tickers: [],
+      loaded_until: loadedUntil,
+    };
+  }
+
+  // Сверка с текущими позициями: погашение облигаций (BOND_REPAYMENT) и другие
+  // операции, не меняющие количество в сделках, в trades не видны — если на
+  // сегодня восстановленное количество расходится с фактическим, приводим его
+  // к фактическому на дату погашения (или последней операции по бумаге).
+  const actualQty = new Map();
+  const positionsKnown = new Set();
+  for (const p of (store && store.positions) || []) {
+    if (p.instrument_id === null || p.instrument_id === undefined) continue;
+    const instId = Number(p.instrument_id);
+    positionsKnown.add(instId);
+    actualQty.set(instId, (actualQty.get(instId) || 0) + (Number(p.quantity) || 0));
+  }
+  const reconQty = new Map();
+  for (const m of eventsByDate.values()) {
+    for (const [instId, delta] of m) reconQty.set(instId, (reconQty.get(instId) || 0) + delta);
+  }
+  const adjustByDate = new Map();
+  for (const [instId, recon] of reconQty) {
+    // Если позиции в базе нет вовсе (бумага не встречалась при синхронизациях) —
+    // не трогаем: считаем, что данные о позициях просто отсутствуют.
+    if (!positionsKnown.has(instId)) continue;
+    const actual = actualQty.get(instId) || 0;
+    if (Math.abs(actual - recon) < 1e-9) continue;
+    const d = lastAmortization.get(instId) || lastTradeDate.get(instId);
+    if (!d || d > today) continue;
+    if (!adjustByDate.has(d)) adjustByDate.set(d, new Map());
+    adjustByDate.get(d).set(instId, actual);
+  }
+
+  // До первой свечи по инструменту берём его самую раннюю известную цену,
+  // чтобы стоимость в день покупки не проваливалась в ноль.
+  const lastPrice = new Map();
+  for (const [instId, pm] of pricesByInst) {
+    const firstDate = [...pm.keys()].sort()[0];
+    if (firstDate) lastPrice.set(instId, pm.get(firstDate));
+  }
+
+  const position = new Map();
+  const missing = new Set();
+  const daily = new Map();
+  let d = eventDates[0];
+  for (;;) {
+    const ev = eventsByDate.get(d);
+    if (ev) {
+      for (const [instId, delta] of ev) {
+        position.set(instId, (position.get(instId) || 0) + delta);
+      }
+    }
+    const adj = adjustByDate.get(d);
+    if (adj) {
+      for (const [instId, target] of adj) position.set(instId, target);
+    }
+    for (const [instId, pm] of pricesByInst) {
+      const p = pm.get(d);
+      if (p !== undefined) lastPrice.set(instId, p);
+    }
+    let value = 0;
+    for (const [instId, qty] of position) {
+      if (!qty) continue;
+      const p = lastPrice.get(instId);
+      if (p === undefined) {
+        missing.add(instId);
+        continue;
+      }
+      value += qty * p;
+    }
+    daily.set(d, value);
+    if (d >= today) break;
+    d = addDays(d, 1);
+  }
+
+  const missingTickers = [...missing].map((id) => {
+    const inst = instruments.get(id);
+    return inst ? inst.ticker || String(id) : String(id);
+  });
+
+  return {
+    ...groupValuePoints(daily, { period, days, today }),
+    source: "operations",
+    missing_tickers: missingTickers,
+    loaded_until: loadedUntil,
+  };
+}
+
+/**
+ * График «Стоимость портфеля»: по истории операций, если загружены дневные цены
+ * (price_candles), иначе — по снапшотам синхронизации.
+ */
+export function computeBrokerHistory(
+  store,
+  { period = "days", days = 90, today = todayStr() } = {}
+) {
+  const hasPrices = ((store && store.priceCandles) || []).length > 0;
+  if (hasPrices) {
+    const ops = computePortfolioValueHistory(store, { period, days, today });
+    if (ops.points.length >= 2) return ops;
+  }
+  const snaps = computeBrokerValueHistory(store, { period, days, today });
+  return { ...snaps, source: "snapshots" };
+}
+
 /** Последние операции по брокерским счетам (сделки, пополнения, выплаты). */
 export function computeBrokerTrades(store, { limit = 25 } = {}) {
   const accById = new Map(((store && store.accounts) || []).map((a) => [Number(a.id), a]));
@@ -322,6 +549,8 @@ export function buildBrokerAnalytics({
   endMonth = null,
   today = todayStr(),
   tradesLimit = 25,
+  historyPeriod = "days",
+  historyDays = 90,
 } = {}) {
   const end = normalizeMonth(endMonth) || monthOf(today);
   const accs = computeBrokerAccounts(store, today);
@@ -335,5 +564,10 @@ export function buildBrokerAnalytics({
     totals: accs.totals,
     trades: computeBrokerTrades(store, { limit: tradesLimit }),
     trades_total: ((store && store.trades) || []).length,
+    history: computeBrokerHistory(store, {
+      period: historyPeriod,
+      days: historyDays,
+      today,
+    }),
   };
 }

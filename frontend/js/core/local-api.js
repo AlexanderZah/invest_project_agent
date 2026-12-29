@@ -182,7 +182,9 @@ function normalizeSavingsAccount(body, existing = null) {
 async function listSavings() {
   const accounts = await db.getAll("savings_accounts");
   const operations = await db.getAll("savings_operations");
-  return computeSavingsSummary(accounts, operations, todayStr());
+  // индекс выписок: проценты по удалённым закрытым вкладам остаются в «получено процентов»
+  const statementOps = await db.getAll("statement_ops");
+  return computeSavingsSummary(accounts, operations, todayStr(), statementOps);
 }
 
 async function createSavingsAccount(body) {
@@ -865,6 +867,7 @@ export async function importBackup(backup) {
   }
   // Накопительные счета/вклады и бюджет: в старых бэкапах их нет — тогда не трогаем текущие.
   for (const t of [
+    "price_candles",
     "savings_accounts",
     "savings_operations",
     "budget_categories",
@@ -930,9 +933,16 @@ export async function localApiRequest(path, options = {}) {
     const months = Number(u.searchParams.get("months") || 12) || 12;
     const ids = parseAccountIds(u);
     const cal = computePaymentCalendar(store, ids, months);
-    // Среднее за последний год — подсказка для «пустых» месяцев календаря
     const trailing = computeTrailingIncomeAverage(store, ids, todayStr());
-    return { ...cal, avg_monthly_last_year: trailing.avg_monthly };
+    // Среднее в месяц по выплатам за выбранный период (то, что видно в итогах)
+    const monthsCount = Math.max(1, Math.min(60, months));
+    const avgMonthly = (Number(cal.grand_total) / monthsCount).toFixed(2);
+    return {
+      ...cal,
+      months_count: monthsCount,
+      avg_monthly: avgMonthly,
+      avg_monthly_trailing: trailing.avg_monthly,
+    };
   }
   if (p === "/api/analytics/portfolio-history" && method === "GET") {
     const store = await loadStore();
@@ -1036,7 +1046,16 @@ export async function localApiRequest(path, options = {}) {
       months: Number(u.searchParams.get("months") || 12) || 12,
       endMonth: u.searchParams.get("month"),
       tradesLimit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 15,
+      historyPeriod: u.searchParams.get("history") || "days",
+      historyDays: Number(u.searchParams.get("days") || 90) || 90,
     });
+  }
+
+  // История стоимости по операциям: докачать дневные цены (свечи) Т-Инвестиций.
+  // Требует сеть и токен; повторный запуск докачивает только недостающие даты.
+  if (p === "/api/broker/history/load" && method === "POST") {
+    const sync = await import("./sync.js");
+    return sync.syncPriceHistory();
   }
 
   if (p === "/api/budget/limits" && method === "POST") return setBudgetLimit(body || {});

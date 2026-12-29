@@ -78,12 +78,21 @@ function storeSavings(store, accountId, today) {
         accrued_interest: "0.00",
         paid_interest: "0.00",
         paid_interest_year: "0.00",
+        paid_interest_from_ops: "0.00",
+        paid_interest_simulated: "0.00",
+        paid_interest_from_archived: "0.00",
+        paid_interest_from_archived_count: 0,
         total_with_interest: "0.00",
         monthly_income_estimate: "0.00",
       },
     };
   }
-  return computeSavingsSummary(store.savingsAccounts || [], store.savingsOperations || [], today);
+  return computeSavingsSummary(
+    store.savingsAccounts || [],
+    store.savingsOperations || [],
+    today,
+    store.statementOps || []
+  );
 }
 
 function projectedSavingsIncome(acc, today, months = 12) {
@@ -445,7 +454,8 @@ export function computeTrailingIncomeAverage(store, accountId = null, today = to
     sum += Number(t.amount) || 0;
   }
   const sav = storeSavings(store, accountId, today);
-  for (const acc of sav.accounts) sum += Number(acc.paid_interest_year) || 0;
+  // проценты по вкладам за текущий год (в т.ч. по операциям выписок/удалённым вкладам)
+  sum += Number(sav.summary.paid_interest_year) || 0;
   return { avg_monthly: q(sum / 12, 2), total: q(sum, 2) };
 }
 
@@ -726,19 +736,17 @@ export function computeDashboardMetrics(store, accountId = null, today = todaySt
   }
 
   // Проценты по вкладам/накопительным счетам — как полученный доход.
+  // Сводка учитывает проценты из операций (выписки банка), в т.ч. по уже
+  // удалённым закрытым вкладам (индекс statement_ops).
   const sav = storeSavings(store, accountId, today);
-  let receivedSavings = 0;
-  let receivedSavingsYear = 0;
+  const receivedSavings = Number(sav.summary.paid_interest) || 0;
+  const receivedSavingsYear = Number(sav.summary.paid_interest_year) || 0;
   let savingsAccrued = 0;
   for (const acc of sav.accounts) {
-    const paid = Number(acc.paid_interest) || 0;
-    const paidYear = Number(acc.paid_interest_year) || 0;
-    receivedSavings += paid;
-    receivedSavingsYear += paidYear;
     savingsAccrued += Number(acc.accrued_interest) || 0;
-    receivedTotal += paid;
-    receivedYear += paidYear;
   }
+  receivedTotal += receivedSavings;
+  receivedYear += receivedSavingsYear;
 
   const totalValue = Number(fy.total_value);
   const investedValue = Number(fy.invested_value);

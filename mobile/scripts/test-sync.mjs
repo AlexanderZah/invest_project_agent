@@ -27,7 +27,9 @@ const { computeSavingsAccount, computeSavingsSummary } = await import(
 const { computeMonthSummary, computeBudgetProgress, computeMonthlyTrend, computePeriodCategories, computeSafeToSpend } = await import(
   "../../frontend/js/core/budget.js"
 );
-const { computeBrokerTrades } = await import("../../frontend/js/core/broker.js");
+const { computeBrokerTrades, computeBrokerValueHistory, computeBrokerHistory, computePortfolioValueHistory } = await import(
+  "../../frontend/js/core/broker.js"
+);
 
 // ---------- Моки API Т-Инвестиций ----------
 
@@ -225,6 +227,9 @@ const dividend = cal.items.find((i) => i.kind === "dividend");
 assert.equal(coupon.amount, "177.50");
 assert.equal(dividend.amount, "200.00");
 assert.equal(dividend.status, "declared");
+// Среднее в месяц в календаре = итого за период / число месяцев (а не «получено за 12 мес»)
+assert.equal(cal.months_count, 12);
+assert.equal(cal.avg_monthly, (Number(cal.grand_total) / 12).toFixed(2));
 
 // Инструменты
 const inst = await localApiRequest("/api/analytics/instruments");
@@ -887,6 +892,101 @@ assert.equal(tradesTop2[0].account_number, "ACC-1");
 const tradesAll = computeBrokerTrades(brokerStore, { limit: 50 });
 assert.equal(tradesAll.length, 3);
 assert.equal(tradesAll.find((t) => t.account === "ИИС").account_number, "ACC-2");
+
+// Брокер: график «Стоимость портфеля» по снапшотам — дни / месяцы / годы
+const histStore = createStore({
+  portfolio_snapshots: [
+    { id: 1, account_id: 1, snapshot_date: "2025-12-31", total_value: 1000, invested_amount: 900 },
+    { id: 2, account_id: 1, snapshot_date: "2026-01-15", total_value: 1100, invested_amount: 900 },
+    { id: 3, account_id: 1, snapshot_date: "2026-01-31", total_value: 1200, invested_amount: 900 },
+    { id: 4, account_id: 2, snapshot_date: "2026-01-31", total_value: 300, invested_amount: 300 },
+    { id: 5, account_id: 1, snapshot_date: "2026-02-10", total_value: 1300, invested_amount: 900 },
+  ],
+});
+const histMonths = computeBrokerValueHistory(histStore, { period: "months", today: "2026-02-20" });
+assert.deepEqual(
+  histMonths.points.map((p) => p.label),
+  ["2025-12", "2026-01", "2026-02"],
+  "по месяцам — последний снапшот месяца"
+);
+assert.equal(histMonths.points[1].value, "1500.00", "сумма по всем счетам за 31.01 (1200 + 300)");
+assert.equal(histMonths.points[2].value, "1300.00");
+const histYears = computeBrokerValueHistory(histStore, { period: "years", today: "2026-02-20" });
+assert.deepEqual(histYears.points.map((p) => p.label), ["2025", "2026"]);
+assert.equal(histYears.points[1].value, "1300.00", "по годам — последний снапшот года");
+const histDays = computeBrokerValueHistory(histStore, { period: "days", days: 30, today: "2026-02-20" });
+assert.deepEqual(histDays.points.map((p) => p.date), ["2026-01-31", "2026-02-10"]);
+const histApi = await localApiRequest("/api/broker/analytics?months=12&history=months");
+assert.equal(histApi.history.period, "months");
+assert.equal(histApi.history.source, "snapshots", "без дневных цен — история по снапшотам");
+assert.ok(Array.isArray(histApi.history.points), "API брокера отдаёт историю стоимости");
+
+// История стоимости по операциям: позиции из сделок + дневные свечи (кэш price_candles)
+const opsStore = createStore({
+  instruments: [
+    { id: 1, ticker: "SBER", type: "stock", figi: "F1" },
+    { id: 2, ticker: "OFZ", type: "bond", figi: "F2", face_value: 1000 },
+  ],
+  trades: [
+    { id: 1, instrument_id: 1, trade_type: "buy", quantity: 10, executed_at: "2026-01-10T10:00:00", amount: -1000 },
+    { id: 2, instrument_id: 2, trade_type: "buy", quantity: 5, executed_at: "2026-01-15T10:00:00", amount: -4750 },
+    { id: 3, instrument_id: 1, trade_type: "sell", quantity: 4, executed_at: "2026-02-02T10:00:00", amount: 480 },
+    { id: 4, instrument_id: 1, trade_type: "dividend", quantity: null, executed_at: "2026-01-20T10:00:00", amount: 50 },
+  ],
+  portfolio_snapshots: [
+    { id: 1, account_id: 1, snapshot_date: "2026-02-09", total_value: 99999, invested_amount: 1 },
+  ],
+  price_candles: [
+    { id: 1, instrument_id: 1, date: "2026-01-10", close: 100 },
+    { id: 2, instrument_id: 1, date: "2026-01-31", close: 110 },
+    { id: 3, instrument_id: 1, date: "2026-02-02", close: 120 },
+    { id: 4, instrument_id: 2, date: "2026-01-15", close: 95 }, // 95% номинала = 950 ₽
+    { id: 5, instrument_id: 2, date: "2026-01-31", close: 98 }, // 980 ₽
+  ],
+});
+const opMonths = computePortfolioValueHistory(opsStore, { period: "months", today: "2026-02-10" });
+assert.equal(opMonths.source, "operations");
+assert.deepEqual(opMonths.points.map((p) => p.label), ["2026-01", "2026-02"]);
+assert.equal(opMonths.points[0].value, "6000.00", "31.01: SBER 10×110 + OFZ 5×(98% от 1000)");
+assert.equal(opMonths.points[1].value, "5620.00", "10.02: SBER 6×120 + OFZ 5×980 (цена carried forward)");
+assert.equal(opMonths.loaded_until, "2026-02-02");
+assert.deepEqual(opMonths.missing_tickers, []);
+const opDays = computePortfolioValueHistory(opsStore, { period: "days", days: 10, today: "2026-02-10" });
+assert.equal(opDays.points[0].date, "2026-01-31");
+assert.equal(opDays.points.length, 11, "по дням — каждый календарный день до сегодня");
+const opOnBuyDay = computePortfolioValueHistory(opsStore, { period: "days", days: 60, today: "2026-02-10" });
+assert.equal(
+  opOnBuyDay.points.find((p) => p.date === "2026-01-15").value,
+  "5750.00",
+  "день покупки облигаций: 10×100 + 5×950"
+);
+const pickOps = computeBrokerHistory(opsStore, { period: "months", today: "2026-02-10" });
+assert.equal(pickOps.source, "operations", "при загруженных свечах график строится по операциям");
+assert.equal(pickOps.points[0].value, "6000.00", "история по операциям приоритетнее снапшотов");
+const missingStore = createStore({
+  instruments: [{ id: 1, ticker: "AAA", type: "stock", figi: "FA" }],
+  trades: [{ id: 1, instrument_id: 1, trade_type: "buy", quantity: 10, executed_at: "2026-01-10T10:00:00" }],
+});
+const pickNoCandles = computeBrokerHistory(missingStore, { period: "months", today: "2026-02-10" });
+assert.equal(pickNoCandles.source, "snapshots", "без цен — откат на снапшоты");
+
+// Погашение облигации: продажи нет, но текущая позиция обнулилась (амортизация/погашение)
+const repayStore = createStore({
+  instruments: [{ id: 1, ticker: "BOND", type: "bond", figi: "FB", face_value: 1000 }],
+  trades: [
+    { id: 1, instrument_id: 1, trade_type: "buy", quantity: 10, executed_at: "2026-01-10T10:00:00" },
+    { id: 2, instrument_id: 1, trade_type: "amortization", quantity: null, executed_at: "2026-01-20T10:00:00", amount: 10000 },
+  ],
+  positions: [{ id: 1, account_id: 1, instrument_id: 1, quantity: 0, current_value: 0 }],
+  price_candles: [
+    { id: 1, instrument_id: 1, date: "2026-01-10", close: 100 },
+    { id: 2, instrument_id: 1, date: "2026-01-15", close: 101 },
+  ],
+});
+const repayHist = computePortfolioValueHistory(repayStore, { period: "days", days: 30, today: "2026-01-25" });
+assert.equal(repayHist.points.find((p) => p.date === "2026-01-15").value, "10100.00");
+assert.equal(repayHist.points.find((p) => p.date === "2026-01-20").value, "0.00", "погашение обнуляет позицию");
+assert.equal(repayHist.points.find((p) => p.date === "2026-01-25").value, "0.00", "после погашения бумаги в портфеле нет");
 
 // CRUD через локальное API
 const budget0 = await localApiRequest("/api/budget?month=2026-01");

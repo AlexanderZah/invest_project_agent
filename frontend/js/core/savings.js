@@ -141,8 +141,28 @@ function simulateSavings(account, operations, endDay, { today = null, opsUntil =
   };
 }
 
+// Операция-процент (выплата процентов / капитализация вклада): из выписки банка
+// приходит с правилом «interest», у старых импортов правило не сохранено —
+// определяем по тексту назначения платежа.
+const INTEREST_NOTE_RE =
+  /уплата процентов|проценты по|начисление процентов|выплата процентов|капитализация вклада|капитализация процентов/i;
+
+/** Является ли операция по вкладу начислением/выплатой процентов. */
+export function isInterestOperation(op) {
+  if (!op) return false;
+  const rule = op.rule ?? op.base_rule ?? null;
+  if (rule !== null && rule !== undefined && rule !== "") return rule === "interest";
+  return INTEREST_NOTE_RE.test(String(op.note || ""));
+}
+
 /**
  * Расчёт по одному счёту/вкладу на дату today.
+ *
+ * «Получено процентов» берётся из операций, если среди них есть выплаты
+ * процентов (импортированные из выписок банка или добавленные вручную);
+ * иначе — из модели начисления по ставке. Так закрытые вклады, по которым
+ * уже загружены выписки, продолжают учитываться после удаления счёта
+ * (см. computeSavingsSummary — индекс statement_ops).
  * @param {object} account
  * @param {Array<{id?:number, date:string, type:"deposit"|"withdrawal", amount:number}>} operations
  */
@@ -152,6 +172,23 @@ export function computeSavingsAccount(account, operations = [], today = todayStr
     if (a.date !== b.date) return a.date < b.date ? -1 : 1;
     return (Number(a.id) || 0) - (Number(b.id) || 0);
   });
+
+  let interestOpsTotal = 0;
+  let interestOpsYear = 0;
+  let interestOpsCount = 0;
+  const yearPrefix = `${String(today).slice(0, 4)}-`;
+  for (const op of sortedOps) {
+    if (op.type === "withdrawal") continue;
+    if (!isInterestOperation(op)) continue;
+    const amount = Number(op.amount) || 0;
+    if (amount <= 0) continue;
+    interestOpsTotal += amount;
+    interestOpsCount += 1;
+    if (String(op.date || "").startsWith(yearPrefix)) interestOpsYear += amount;
+  }
+  const fromOps = interestOpsCount > 0;
+  const paidEffective = fromOps ? interestOpsTotal : sim.paid;
+  const paidYearEffective = fromOps ? interestOpsYear : sim.paidYear;
 
   return {
     id: account.id ?? null,
@@ -169,8 +206,13 @@ export function computeSavingsAccount(account, operations = [], today = todayStr
     initial_amount: q2(account.initial_amount),
     balance: q2(sim.balance),
     accrued_interest: q2(sim.accrued),
-    paid_interest: q2(sim.paid),
-    paid_interest_year: q2(sim.paidYear),
+    paid_interest: q2(paidEffective),
+    paid_interest_year: q2(paidYearEffective),
+    paid_interest_simulated: q2(sim.paid),
+    paid_interest_simulated_year: q2(sim.paidYear),
+    paid_interest_from_ops: q2(interestOpsTotal),
+    paid_interest_from_ops_year: q2(interestOpsYear),
+    paid_interest_ops_count: interestOpsCount,
     today_accrual: q2(sim.todayAccrual),
     total_with_interest: q2(sim.balance + sim.accrued),
     total_deposits: q2(sim.totalDeposits),
@@ -185,6 +227,7 @@ export function computeSavingsAccount(account, operations = [], today = todayStr
       note: op.note || "",
       source: op.source || null,
       external_id: op.external_id || null,
+      is_interest: isInterestOperation(op),
     })),
   };
 }
@@ -222,8 +265,22 @@ export function projectSavingsPayouts(account, operations = [], today = todayStr
   return events.map((e) => ({ date: e.date, amount: q2(e.amount) }));
 }
 
-/** Сводка по всем накопительным счетам/вкладам. */
-export function computeSavingsSummary(accounts = [], operations = [], today = todayStr()) {
+/**
+ * Сводка по всем накопительным счетам/вкладам.
+ *
+ * @param {Array} accounts счета
+ * @param {Array} operations операции по вкладам
+ * @param {string} today "YYYY-MM-DD"
+ * @param {Array} statementOps индекс операций импортированных выписок (statement_ops):
+ *   операции-проценты (rule = "interest", приход) учитываются в «получено процентов»,
+ *   даже если закрытый вклад уже удалён. Дедупликация — по external_id с операциями счетов.
+ */
+export function computeSavingsSummary(
+  accounts = [],
+  operations = [],
+  today = todayStr(),
+  statementOps = []
+) {
   const opsByAccount = new Map();
   for (const op of operations || []) {
     const key = Number(op.account_id);
@@ -236,6 +293,29 @@ export function computeSavingsSummary(accounts = [], operations = [], today = to
     .map((acc) => computeSavingsAccount(acc, opsByAccount.get(Number(acc.id)) || [], today))
     .sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
 
+  // Проценты из индекса выписок, которых нет среди операций текущих счетов
+  // (например, закрытый вклад удалили — история процентов остаётся).
+  const seenExt = new Set();
+  for (const op of operations || []) {
+    if (!op || !op.external_id) continue;
+    if (op.type === "withdrawal") continue;
+    if (isInterestOperation(op)) seenExt.add(String(op.external_id));
+  }
+  const yearPrefix = `${String(today).slice(0, 4)}-`;
+  let extraTotal = 0;
+  let extraYear = 0;
+  let extraCount = 0;
+  for (const row of statementOps || []) {
+    if (!row || row.rule !== "interest" || row.direction !== "in") continue;
+    const amount = Number(row.amount) || 0;
+    if (amount <= 0) continue;
+    if (row.date && String(row.date) > today) continue;
+    if (row.external_id && seenExt.has(String(row.external_id))) continue;
+    extraTotal += amount;
+    extraCount += 1;
+    if (String(row.date || "").startsWith(yearPrefix)) extraYear += amount;
+  }
+
   const sum = (key) => list.reduce((acc, item) => acc + Number(item[key] || 0), 0);
   return {
     today,
@@ -244,8 +324,12 @@ export function computeSavingsSummary(accounts = [], operations = [], today = to
       count: list.length,
       balance: q2(sum("balance")),
       accrued_interest: q2(sum("accrued_interest")),
-      paid_interest: q2(sum("paid_interest")),
-      paid_interest_year: q2(sum("paid_interest_year")),
+      paid_interest: q2(sum("paid_interest") + extraTotal),
+      paid_interest_year: q2(sum("paid_interest_year") + extraYear),
+      paid_interest_from_ops: q2(sum("paid_interest_from_ops") + extraTotal),
+      paid_interest_simulated: q2(sum("paid_interest_simulated")),
+      paid_interest_from_archived: q2(extraTotal),
+      paid_interest_from_archived_count: extraCount,
       total_with_interest: q2(sum("total_with_interest")),
       monthly_income_estimate: q2(sum("monthly_income_estimate")),
     },

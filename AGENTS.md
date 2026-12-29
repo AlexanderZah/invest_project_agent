@@ -12,7 +12,7 @@
 - Всё считается на телефоне: Capacitor 9 + статический JS (`frontend/`) + IndexedDB.
   Сервера, бэкенда и облака нет — FastAPI/PostgreSQL удалены и остались только в истории git.
 - Пакет `ru.alexzah.divcash`, minSdk 26 (Android 8.0+), target/compile SDK 37.
-- Текущая версия: `0.1.11` (`versionCode 12`). При релизе версия поднимается в
+- Текущая версия: `0.1.12` (`versionCode 13`). При релизе версия поднимается в
   `mobile/android/app/build.gradle` (`versionCode` + 1, `versionName`), `mobile/package.json`,
   `mobile/package-lock.json` и `mobile/README.md`.
 
@@ -61,6 +61,17 @@ npm run fixture   # ПЕРЕСЧИТАТЬ эталон reference в testdata/ex
 - Данные хранятся в IndexedDB; формат бэкапа — дамп в стиле `GET /api/export`
   (`data` в `testdata/export-sample.json`). Менять формат только с обратной совместимостью
   (старые бэкапы должны импортироваться).
+- Нижняя панель вкладок динамическая: список вкладок — `ALL_TABS` в `app.js`, панель
+  рисует `renderTabs()` (основные + «Ещё»), набор основных — в `localStorage` `main-tabs`
+  (по умолчанию обзор, бумаги, вклады, бюджет, кэшбэк). Разметка `#tabs-nav` в
+  `index.html` пустая — не возвращать статичные кнопки вкладок.
+- «Получено процентов» по вкладам считается из операций (выписки/ручные), а не только из
+  модели по ставке; проценты удалённых закрытых вкладов остаются в индексе `statement_ops`
+  (дедупликация по `external_id`) — не удалять его строки при удалении счёта.
+- График «Стоимость портфеля» в «Брокере» — `computePortfolioValueHistory` (позиции из
+  `trades`, цены из кэша дневных свечей `price_candles`, облигации — % номинала ×
+  `face_value`); если свечей нет — откат на снапшоты (`computeBrokerValueHistory`).
+  Свечи качает `syncPriceHistory` в `sync.js` только по недостающим датам (сеть, токен).
 
 ### Аналитика и тесты
 

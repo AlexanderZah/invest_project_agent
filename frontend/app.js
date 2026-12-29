@@ -137,16 +137,54 @@ function pctClass(value) {
 // ---------- Табы ----------
 
 const LAST_TAB_KEY = "last-tab";
-const TAB_IDS = [
-  "dashboard",
-  "instruments",
-  "savings",
-  "budget",
-  "cashback",
-  "calendar",
-  "calculator",
-  "settings",
+const MAIN_TABS_KEY = "main-tabs";
+
+// Все вкладки в порядке показа: full — заголовок (меню «Ещё» и настройки),
+// short — подпись в нижней панели, title — подсказка.
+const ALL_TABS = [
+  { id: "dashboard", full: "Дашборд", short: "Обзор", title: "Дашборд" },
+  { id: "instruments", full: "Инструменты", short: "Бумаги", title: "Инструменты" },
+  { id: "savings", full: "Вклады", short: "Вклады", title: "Вклады" },
+  { id: "budget", full: "Бюджет", short: "Бюджет", title: "Бюджет" },
+  { id: "cashback", full: "Кэшбэк", short: "Кэшбэк", title: "Кэшбэк по картам" },
+  { id: "calendar", full: "Календарь", short: "Выплаты", title: "Календарь выплат" },
+  { id: "calculator", full: "Калькулятор", short: "Расчёт", title: "Калькулятор капитала" },
+  { id: "settings", full: "Настройки", short: "Настр.", title: "Настройки" },
 ];
+const TAB_IDS = ALL_TABS.map((t) => t.id);
+// По умолчанию на панели — 5 основных вкладок, остальные живут в меню «Ещё»
+const DEFAULT_MAIN_TABS = ["dashboard", "instruments", "savings", "budget", "cashback"];
+
+let currentTab = "dashboard";
+let mainTabs = loadMainTabs();
+
+function loadMainTabs() {
+  try {
+    const raw = localStorage.getItem(MAIN_TABS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const picked = Array.isArray(parsed) ? parsed.filter((t) => TAB_IDS.includes(t)) : [];
+      const ordered = TAB_IDS.filter((t) => picked.includes(t));
+      if (ordered.length) return ordered;
+    }
+  } catch (e) {
+    // некорректное значение — вернёмся к набору по умолчанию
+  }
+  return [...DEFAULT_MAIN_TABS];
+}
+
+function saveMainTabs() {
+  try {
+    localStorage.setItem(MAIN_TABS_KEY, JSON.stringify(mainTabs));
+  } catch (e) {
+    // не критично
+  }
+}
+
+/** Вкладки, которые не поместились на панель (меню «Ещё»). */
+function hiddenTabs() {
+  return ALL_TABS.filter((t) => !mainTabs.includes(t.id));
+}
 
 /** Последняя открытая вкладка — возвращаемся на неё при запуске. */
 function loadLastTab() {
@@ -175,13 +213,50 @@ function scrollTopSafe() {
   }
 }
 
+/** Панель вкладок внизу: основные + кнопка «Ещё» для остальных. */
+function renderTabs() {
+  const nav = document.getElementById("tabs-nav");
+  if (!nav) return;
+  const hidden = hiddenTabs();
+  const currentHidden = hidden.some((t) => t.id === currentTab);
+  const mainHtml = ALL_TABS.filter((t) => mainTabs.includes(t.id))
+    .map(
+      (t) =>
+        `<button type="button" data-tab="${t.id}"${
+          t.id === currentTab ? ' class="active"' : ""
+        } title="${escapeHtml(t.title)}"><span class="tab-full">${escapeHtml(
+          t.full
+        )}</span><span class="tab-short">${escapeHtml(t.short)}</span></button>`
+    )
+    .join("");
+  const moreHtml = hidden.length
+    ? `<button type="button" data-tabs-more class="tab-more-btn${
+        currentHidden ? " active" : ""
+      }" title="Остальные вкладки" aria-label="Остальные вкладки">Ещё</button>`
+    : "";
+  nav.innerHTML = mainHtml + moreHtml;
+}
+
+/** Подсветить активную вкладку (или «Ещё», если открыта скрытая вкладка). */
+function updateTabsActive() {
+  const nav = document.getElementById("tabs-nav");
+  if (!nav) return;
+  const currentHidden = hiddenTabs().some((t) => t.id === currentTab);
+  nav.querySelectorAll("button[data-tab]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === currentTab);
+  });
+  const more = nav.querySelector("[data-tabs-more]");
+  if (more) more.classList.toggle("active", currentHidden);
+}
+
 function activateTab(tab) {
-  const btn = document.querySelector(`.tabs button[data-tab="${tab}"]`);
-  if (!btn) return false;
-  document.querySelectorAll(".tabs button").forEach((b) => b.classList.remove("active"));
+  if (!TAB_IDS.includes(tab)) return false;
+  const section = document.getElementById("tab-" + tab);
+  if (!section) return false;
+  currentTab = tab;
   document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
-  btn.classList.add("active");
-  document.getElementById("tab-" + tab).classList.add("active");
+  section.classList.add("active");
+  updateTabsActive();
   saveLastTab(tab);
   scrollTopSafe();
   if (tab === "dashboard") loadChart();
@@ -204,9 +279,118 @@ function activateTab(tab) {
   return true;
 }
 
-document.querySelectorAll(".tabs button").forEach((btn) => {
-  btn.addEventListener("click", () => activateTab(btn.dataset.tab));
-});
+/** Чекбоксы «Какие вкладки показывать» в настройках. */
+function renderTabsSettings() {
+  const el = document.getElementById("tabs-settings");
+  if (!el) return;
+  el.innerHTML = ALL_TABS.map((t) => {
+    const on = mainTabs.includes(t.id);
+    return `<label class="tabs-setting-row"><input type="checkbox" data-tab-setting="${
+      t.id
+    }"${on ? " checked" : ""} /><span>${escapeHtml(t.full)}</span></label>`;
+  }).join("");
+}
+
+/** Обработчики панели вкладок, меню «Ещё» и настроек вкладок. */
+function initTabsUi() {
+  const nav = document.getElementById("tabs-nav");
+  if (nav) {
+    nav.addEventListener("click", (e) => {
+      if (e.target.closest("[data-tabs-more]")) {
+        openTabsMore();
+        return;
+      }
+      const btn = e.target.closest("button[data-tab]");
+      if (btn) activateTab(btn.dataset.tab);
+    });
+  }
+
+  const moreModal = document.getElementById("tabs-more-modal");
+  if (moreModal) {
+    moreModal.addEventListener("click", (e) => {
+      if (e.target.closest("[data-tabs-more-close]")) {
+        closeTabsMore();
+        return;
+      }
+      if (e.target.closest("[data-tabs-open-settings]")) {
+        closeTabsMore();
+        activateTab("settings");
+        const title = document.getElementById("tabs-settings-title");
+        if (title && title.scrollIntoView) {
+          try {
+            title.scrollIntoView({ behavior: "smooth", block: "start" });
+          } catch (err) {
+            // не критично
+          }
+        }
+        return;
+      }
+      const goto = e.target.closest("[data-tabs-more-goto]");
+      if (goto) {
+        closeTabsMore();
+        activateTab(goto.dataset.tabsMoreGoto);
+      }
+    });
+  }
+
+  const settingsEl = document.getElementById("tabs-settings");
+  if (settingsEl) {
+    settingsEl.addEventListener("change", (e) => {
+      const cb = e.target.closest("input[data-tab-setting]");
+      if (!cb) return;
+      const id = cb.dataset.tabSetting;
+      const next = cb.checked
+        ? TAB_IDS.filter((t) => mainTabs.includes(t) || t === id)
+        : mainTabs.filter((t) => t !== id);
+      if (!next.length) {
+        cb.checked = true;
+        toast("Хотя бы одна вкладка должна остаться на панели");
+        return;
+      }
+      mainTabs = next;
+      saveMainTabs();
+      renderTabs();
+      updateTabsActive();
+    });
+  }
+}
+
+/** Список скрытых вкладок в модальном меню «Ещё». */
+function renderTabsMore() {
+  const el = document.getElementById("tabs-more-list");
+  if (!el) return;
+  const hidden = hiddenTabs();
+  if (!hidden.length) {
+    el.innerHTML = `<div class="muted-small">Все вкладки уже на нижней панели.</div>`;
+    return;
+  }
+  el.innerHTML = hidden
+    .map(
+      (t) =>
+        `<button type="button" class="tabs-more-item${
+          t.id === currentTab ? " active" : ""
+        }" data-tabs-more-goto="${t.id}">${escapeHtml(t.full)}</button>`
+    )
+    .join("");
+}
+
+function openTabsMore() {
+  const modal = document.getElementById("tabs-more-modal");
+  if (!modal) return;
+  pushModalHistory("more");
+  renderTabsMore();
+  modal.hidden = false;
+  document.body.classList.add("modal-open");
+}
+
+function closeTabsMore() {
+  const modal = document.getElementById("tabs-more-modal");
+  if (modal) modal.hidden = true;
+  const tx = document.getElementById("budget-tx-modal");
+  const stmt = document.getElementById("statement-modal");
+  if ((!tx || tx.hidden) && (!stmt || stmt.hidden)) document.body.classList.remove("modal-open");
+  popModalHistory("more");
+}
 
 // Переключатель «За сегодня / За всё время» на дашборде и переходы из виджетов
 document.addEventListener("click", (e) => {
@@ -1853,6 +2037,11 @@ function renderSavings() {
           <div class="row"><span>На счетах</span><span>${fmtMoney(s.balance)}</span></div>
           <div class="row"><span>Начислено (не выплачено)</span><span class="forecast">${fmtMoney(s.accrued_interest)}</span></div>
           <div class="row"><span>Получено процентов</span><span class="positive">${fmtMoney(s.paid_interest)}</span></div>
+          ${
+            Number(s.paid_interest_from_archived) > 0
+              ? `<div class="row"><span class="muted-small">в т.ч. по удалённым вкладам</span><span class="muted-small">${fmtMoney(s.paid_interest_from_archived)}</span></div>`
+              : ""
+          }
           <div class="row"><span>Прогноз процентов в месяц</span><span>${fmtMoney(s.monthly_income_estimate)}</span></div>
         </div>
       `;
@@ -2151,7 +2340,7 @@ function renderCalendarChart(items, avgMonthly = 0) {
   if (avg > 0) {
     const py = yAt(avg);
     gridSvg += `<line class="chart-avg-line" x1="${PAD.left}" y1="${py}" x2="${W - PAD.right}" y2="${py}" />`;
-    gridSvg += `<text class="chart-avg-label" x="${W - PAD.right - 4}" y="${Math.max(PAD.top + 10, py - 5)}" text-anchor="end">среднее за год ${fmtShortMoney(avg)}</text>`;
+    gridSvg += `<text class="chart-avg-label" x="${W - PAD.right - 4}" y="${Math.max(PAD.top + 10, py - 5)}" text-anchor="end">среднее за период ${fmtShortMoney(avg)}</text>`;
   }
 
   let barsSvg = "";
@@ -2235,7 +2424,7 @@ function renderCalendarMonth() {
   if (!grid || !labelEl || !summaryEl || !dayEl) return;
 
   const items = (calendarData && calendarData.items) || [];
-  const avg = Number(calendarData && calendarData.avg_monthly_last_year) || 0;
+  const avg = Number(calendarData && calendarData.avg_monthly) || 0;
   const [y, m] = calendarMonth.split("-").map(Number);
   labelEl.textContent = fmtMonthTitle(calendarMonth);
 
@@ -2297,7 +2486,7 @@ function renderCalendarMonth() {
       forecast
     )}</b> · итого <b class="positive">${fmtMoney(monthTotal)}</b>`;
   } else if (avg > 0) {
-    summaryEl.innerHTML = `Нет объявленных выплат — в среднем за последний год <b>≈ ${fmtMoney(
+    summaryEl.innerHTML = `Нет объявленных выплат — в среднем по выплатам за период <b>≈ ${fmtMoney(
       avg
     )}</b> в месяц`;
   } else {
@@ -2388,13 +2577,13 @@ async function loadCalendar() {
   try {
     const data = await api(url);
     calendarData = data;
-    const avg = Number(data.avg_monthly_last_year) || 0;
+    const avg = Number(data.avg_monthly) || 0;
 
     document.getElementById("calendar-totals").innerHTML = `
       <div>Объявлено: <b>${fmtMoney(data.declared_total)}</b></div>
       <div>Прогноз: <b class="forecast">${fmtMoney(data.forecast_total)}</b></div>
       <div>Итого: <b class="positive">${fmtMoney(data.grand_total)}</b></div>
-      <div>В среднем за год: <b>${fmtMoney(avg)}</b>/мес</div>
+      <div>В среднем в месяц: <b>${fmtMoney(avg)}</b> <span class="muted-small">(итого / ${Number(data.months_count) || months} мес)</span></div>
     `;
 
     renderCalendarChart(data.items, avg);
@@ -2833,8 +3022,7 @@ async function loadSettings() {
           await loadSummary();
           await loadAccountsIntoSelects();
           await loadChart();
-          const activeTab = document.querySelector(".tabs button.active");
-          if (activeTab && activeTab.dataset.tab === "instruments") loadInstruments();
+          if (currentTab === "instruments") loadInstruments();
           if (isLocalMode()) schedulePayoutNotifications().catch(() => {});
         } catch (e) {
           btn.disabled = false;
@@ -2968,9 +3156,8 @@ document.getElementById("backup-import").addEventListener("change", async (e) =>
     await loadSummary();
     await loadAccountsIntoSelects();
     await loadChart();
-    const active = document.querySelector(".tabs button.active");
-    if (active) {
-      const t = active.dataset.tab;
+    {
+      const t = currentTab;
       if (t === "instruments") loadInstruments();
       if (t === "savings") loadSavings();
       if (t === "budget") loadBudget();
@@ -3136,9 +3323,8 @@ async function runSync({ silent = false, light = false } = {}) {
     await loadAccountsIntoSelects();
     await loadChart();
 
-    const activeTab = document.querySelector(".tabs button.active");
-    if (activeTab) {
-      const t = activeTab.dataset.tab;
+    {
+      const t = currentTab;
       if (t === "instruments") loadInstruments();
       if (t === "savings") loadSavings();
       if (t === "calendar") loadCalendar();
@@ -3216,6 +3402,8 @@ let budgetFormCategoryId = null;
 let budgetEditingId = null;
 let budgetTxTypeFilter = "all";
 let budgetSearch = "";
+// Фильтр операций по категории (id категории или "" — все)
+let budgetTxCategoryFilter = "";
 
 // Период разбивки по категориям в отчётах: 1 / 6 / 12 месяцев
 function loadBudgetCategoriesPeriod() {
@@ -3253,11 +3441,41 @@ function renderBudget() {
   renderBudgetMonthLabel();
   renderBudgetSummary();
   renderBudgetSafe();
+  renderBudgetCategoryFilter();
   renderBudgetTransactions();
   renderBudgetLimits();
   renderBudgetCategoriesList();
   renderBudgetLimitForm();
   renderBudgetCategoryPicker();
+}
+
+/** Выпадающий список «Категория» для фильтра операций месяца. */
+function renderBudgetCategoryFilter() {
+  const sel = document.getElementById("budget-category-filter");
+  if (!sel || !budgetData) return;
+  const cats = [...(budgetData.categories || [])].sort((a, b) => {
+    const ka = a.kind === "income" ? 1 : 0;
+    const kb = b.kind === "income" ? 1 : 0;
+    if (ka !== kb) return ka - kb;
+    return String(a.name || "").localeCompare(String(b.name || ""), "ru");
+  });
+  if (
+    budgetTxCategoryFilter &&
+    !cats.some((c) => Number(c.id) === Number(budgetTxCategoryFilter))
+  ) {
+    budgetTxCategoryFilter = "";
+  }
+  sel.innerHTML =
+    `<option value="">Все категории</option>` +
+    cats
+      .map((c) => {
+        const label = `${c.kind === "income" ? "+ " : ""}${c.name || "Без названия"}${
+          c.archived ? " (архив)" : ""
+        }`;
+        const selected = Number(c.id) === Number(budgetTxCategoryFilter) ? " selected" : "";
+        return `<option value="${escapeHtml(String(c.id))}"${selected}>${escapeHtml(label)}</option>`;
+      })
+      .join("");
 }
 
 function renderBudgetMonthLabel() {
@@ -3455,7 +3673,7 @@ function renderBudgetTxSource(tx) {
 
 // Кнопка «Назад» на Android закрывает модальные окна, а не приложение:
 // при открытии окна добавляем запись в историю, при закрытии — убираем.
-const modalHistory = { tx: false, stmt: false };
+const modalHistory = { tx: false, stmt: false, more: false };
 
 function pushModalHistory(kind) {
   if (modalHistory[kind]) return;
@@ -3485,6 +3703,10 @@ window.addEventListener("popstate", () => {
   if (modalHistory.stmt) {
     modalHistory.stmt = false;
     closeStatementModal();
+  }
+  if (modalHistory.more) {
+    modalHistory.more = false;
+    closeTabsMore();
   }
 });
 
@@ -3802,6 +4024,9 @@ function renderBudgetTransactions() {
   const query = budgetSearch.trim().toLowerCase();
   const rows = (budgetData.transactions || []).filter((t) => {
     if (budgetTxTypeFilter !== "all" && t.type !== budgetTxTypeFilter) return false;
+    if (budgetTxCategoryFilter && Number(t.category_id) !== Number(budgetTxCategoryFilter)) {
+      return false;
+    }
     return budgetTxMatches(t, query);
   });
 
@@ -4500,13 +4725,18 @@ function renderBudgetTrendChart(rowsInput) {
 let brokerData = null;
 // Показывать все операции брокерского счёта (кнопка «Ещё») или только последние
 let brokerTradesAll = false;
+// Период графика «Стоимость портфеля»: days | months | years
+let brokerHistoryPeriod = "days";
+// Идёт загрузка дневных цен для истории стоимости по операциям
+let brokerHistoryLoading = false;
 
 async function loadBroker() {
   if (!document.getElementById("broker-summary")) return;
   try {
     const limit = brokerTradesAll ? 500 : 15;
     brokerData = await api(
-      `/api/broker/analytics?months=12&month=${encodeURIComponent(budgetMonth)}&trades_limit=${limit}`
+      `/api/broker/analytics?months=12&month=${encodeURIComponent(budgetMonth)}&trades_limit=${limit}` +
+        `&history=${encodeURIComponent(brokerHistoryPeriod)}&days=90`
     );
     renderBroker();
   } catch (e) {
@@ -4554,6 +4784,7 @@ function renderBroker() {
     </div>
   `;
   renderBrokerChart(b.by_month || [], apiStats.by_month || []);
+  renderBrokerValueChart();
   renderBrokerAccounts();
   renderBrokerTrades();
 }
@@ -4637,6 +4868,165 @@ function renderBrokerChart(budgetRows, apiRows) {
           `По выпискам: ${fmtShortMoney(r.topups)} ₽`,
           `Т-Инвестиции: ${fmtShortMoney(r.deposits)} ₽`,
         ],
+      };
+    },
+  });
+}
+
+/**
+ * Линейный график «Стоимость портфеля»: дни / месяцы / годы.
+ * Источник — история по операциям (сделки + дневные свечи Т-Инвестиций),
+ * если цены загружены; иначе — снапшоты синхронизации.
+ * Данные — brokerData.history из /api/broker/analytics?history=…
+ */
+function renderBrokerValueChart() {
+  const svg = document.getElementById("broker-value-chart");
+  const wrap = document.getElementById("broker-value-wrap");
+  const empty = document.getElementById("broker-value-empty");
+  if (!svg || !wrap || !empty) return;
+
+  const history = (brokerData && brokerData.history) || {};
+  const points = Array.isArray(history.points) ? history.points : [];
+  const period = history.period || brokerHistoryPeriod;
+  const source = history.source === "operations" ? "operations" : "snapshots";
+
+  const loadBtn = document.getElementById("broker-history-load");
+  if (loadBtn && !brokerHistoryLoading) {
+    loadBtn.textContent = source === "operations" ? "Обновить историю" : "Загрузить историю";
+  }
+  const note = document.getElementById("broker-history-note");
+  if (note) {
+    if (source === "operations") {
+      const until = history.loaded_until ? ` по ${fmtDate(history.loaded_until)}` : "";
+      const missing =
+        Array.isArray(history.missing_tickers) && history.missing_tickers.length
+          ? ` · нет цен: ${history.missing_tickers.join(", ")}`
+          : "";
+      note.textContent =
+        `По истории операций: количество бумаг из сделок, цены — дневные свечи Т-Инвестиций (закрытие дня, без НКД)${until}${missing}. ` +
+        "Наличные и выплаты в график не входят.";
+    } else {
+      note.textContent =
+        "Пока по снапшотам синхронизации. Нажмите «Загрузить историю» — стоимость за всё время " +
+        "соберётся по операциям (покупки/продажи) и дневным свечам Т-Инвестиций.";
+    }
+  }
+
+  if (points.length < 2) {
+    svg.innerHTML = "";
+    wrap.hidden = true;
+    empty.hidden = false;
+    if (source === "operations") {
+      empty.textContent =
+        "Пока мало данных для графика по операциям: нужны сделки покупки/продажи и загруженные дневные цены.";
+    } else {
+      empty.textContent =
+        period === "months"
+          ? "Для графика по месяцам нужны снапшоты минимум за два месяца: стоимость портфеля сохраняется при каждой синхронизации с Т-Инвестициями (один снапшот в день)."
+          : period === "years"
+            ? "Для графика по годам нужны снапшоты минимум за два года: стоимость портфеля сохраняется при каждой синхронизации с Т-Инвестициями (один снапшот в день)."
+            : "Пока мало данных: стоимость портфеля сохраняется при каждой синхронизации с Т-Инвестициями (один снапшот в день).";
+    }
+    return;
+  }
+  wrap.hidden = false;
+  empty.hidden = true;
+
+  const W = 800;
+  const H = 240;
+  const PAD = { top: 16, right: 16, bottom: 34, left: 56 };
+  const innerW = W - PAD.left - PAD.right;
+  const innerH = H - PAD.top - PAD.bottom;
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of points) {
+    const v = Number(p.value);
+    if (v < minY) minY = v;
+    if (v > maxY) maxY = v;
+  }
+  if (!isFinite(minY) || !isFinite(maxY)) return;
+  if (minY === maxY) {
+    minY -= 1;
+    maxY += 1;
+  }
+  const span = maxY - minY;
+  minY -= span * 0.05;
+  maxY += span * 0.05;
+
+  const n = points.length;
+  const xAt = (i) => PAD.left + (n === 1 ? innerW / 2 : (i / (n - 1)) * innerW);
+  const yAt = (v) => PAD.top + innerH - ((v - minY) / (maxY - minY)) * innerH;
+
+  const gridLines = 4;
+  let gridSvg = "";
+  for (let i = 0; i <= gridLines; i++) {
+    const val = minY + ((maxY - minY) * i) / gridLines;
+    const py = yAt(val);
+    gridSvg += `<line class="chart-grid" x1="${PAD.left}" y1="${py}" x2="${W - PAD.right}" y2="${py}" />`;
+    gridSvg += `<text class="chart-axis-label" x="${PAD.left - 6}" y="${py + 4}" text-anchor="end">${fmtShortMoney(val)}</text>`;
+  }
+
+  const labelAt = (p) => {
+    if (period === "months") {
+      const [y, m] = String(p.label || p.date || "").split("-");
+      return fmtMonthShort(`${y}-${m}`);
+    }
+    if (period === "years") return String(p.label || String(p.date || "").slice(0, 4));
+    return fmtDate(p.date);
+  };
+
+  let labelsSvg = "";
+  const labelIdx = [0, Math.floor(n / 2), n - 1];
+  const seen = new Set();
+  for (const idx of labelIdx) {
+    if (idx < 0 || idx >= n || seen.has(idx)) continue;
+    seen.add(idx);
+    labelsSvg += `<text class="chart-axis-label" x="${xAt(idx)}" y="${H - 10}" text-anchor="middle">${labelAt(points[idx])}</text>`;
+  }
+
+  const pts = points.map((p, i) => `${xAt(i)},${yAt(Number(p.value))}`).join(" ");
+  const areaPath =
+    `M ${xAt(0)},${yAt(Number(points[0].value))} ` +
+    points.map((p, i) => `L ${xAt(i)},${yAt(Number(p.value))}`).join(" ") +
+    ` L ${xAt(n - 1)},${PAD.top + innerH} L ${xAt(0)},${PAD.top + innerH} Z`;
+
+  let dotsSvg = "";
+  if (n <= 40) {
+    for (let i = 0; i < n; i++) {
+      dotsSvg += `<circle class="chart-point" cx="${xAt(i)}" cy="${yAt(Number(points[i].value))}" r="2.5" />`;
+    }
+  }
+
+  svg.innerHTML = `
+    <defs>
+      <linearGradient id="brokerValueGradient" x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.6" />
+        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
+      </linearGradient>
+    </defs>
+    ${gridSvg}
+    <path d="${areaPath}" fill="url(#brokerValueGradient)" opacity="0.25" />
+    <polyline class="chart-line-value" points="${pts}" />
+    ${dotsSvg}
+    ${labelsSvg}
+  `;
+
+  attachIndexHover(svg, {
+    count: n,
+    xAt,
+    W,
+    H,
+    PAD,
+    render: (i) => {
+      const p = points[i];
+      return {
+        x: xAt(i),
+        y: yAt(Number(p.value)),
+        guide: true,
+        marker: true,
+        title: labelAt(p),
+        lines: [`Стоимость: ${fmtShortMoney(p.value)} ₽`],
       };
     },
   });
@@ -5008,11 +5398,11 @@ function initCashback() {
 
 // ---------- Свайпы: смена месяца в «Бюджете» и переключение вкладок ----------
 
-const TAB_ORDER = ["dashboard", "instruments", "savings", "budget", "cashback", "calendar", "calculator", "settings"];
+// Свайп переключает вкладки в порядке ALL_TABS (включая скрытые в «Ещё»)
+const TAB_ORDER = TAB_IDS;
 
 function currentTabName() {
-  const btn = document.querySelector(".tabs button.active");
-  return btn ? btn.dataset.tab : "dashboard";
+  return currentTab;
 }
 
 function initSwipeNav() {
@@ -5153,6 +5543,13 @@ function initBudget() {
       renderBudgetTransactions();
     });
   }
+  const categoryFilter = document.getElementById("budget-category-filter");
+  if (categoryFilter) {
+    categoryFilter.addEventListener("change", () => {
+      budgetTxCategoryFilter = categoryFilter.value || "";
+      renderBudgetTransactions();
+    });
+  }
 
   const txList = document.getElementById("budget-tx-list");
   if (txList) {
@@ -5265,6 +5662,51 @@ function initBudget() {
       if (!e.target.closest("[data-broker-trades-toggle]")) return;
       brokerTradesAll = !brokerTradesAll;
       loadBroker();
+    });
+  }
+
+  // Брокер: период графика «Стоимость портфеля» (дни / месяцы / годы)
+  const brokerPeriods = document.getElementById("broker-value-periods");
+  if (brokerPeriods) {
+    brokerPeriods.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-broker-period]");
+      if (!btn) return;
+      const period = btn.dataset.brokerPeriod;
+      if (!["days", "months", "years"].includes(period) || period === brokerHistoryPeriod) return;
+      brokerHistoryPeriod = period;
+      brokerPeriods.querySelectorAll("button[data-broker-period]").forEach((b) => {
+        b.classList.toggle("active", b === btn);
+      });
+      loadBroker();
+    });
+  }
+
+  // Брокер: «Загрузить историю» — дневные свечи по операциям (нужна сеть и токен)
+  const brokerHistoryBtn = document.getElementById("broker-history-load");
+  if (brokerHistoryBtn) {
+    brokerHistoryBtn.addEventListener("click", async () => {
+      if (brokerHistoryLoading) return;
+      brokerHistoryLoading = true;
+      brokerHistoryBtn.disabled = true;
+      brokerHistoryBtn.textContent = "Загружаю…";
+      try {
+        const stats = (await api("/api/broker/history/load", { method: "POST" })) || {};
+        const parts = [];
+        if (Number(stats.instruments)) parts.push(`${Number(stats.instruments)} инстр.`);
+        if (Number(stats.candles)) parts.push(`${Number(stats.candles)} свечей`);
+        toast(
+          parts.length
+            ? `История цен загружена: ${parts.join(", ")}`
+            : "Новых цен нет — история уже актуальна"
+        );
+        if (Number(stats.failed)) toast(`Не удалось загрузить цены по ${Number(stats.failed)} инструментам`);
+      } catch (e) {
+        toast("Не удалось загрузить историю цен: " + e.message);
+      } finally {
+        brokerHistoryLoading = false;
+        brokerHistoryBtn.disabled = false;
+        loadBroker();
+      }
     });
   }
 }
@@ -5934,6 +6376,11 @@ ready.finally(() => {
       .catch(() => {});
   }
 });
+
+// Панель вкладок: основные + «Ещё» (набор настраивается в настройках)
+renderTabs();
+renderTabsSettings();
+initTabsUi();
 
 // Deep-link: /?tab=instruments открывает нужную вкладку
 const requestedTab = new URLSearchParams(location.search).get("tab") || loadLastTab();

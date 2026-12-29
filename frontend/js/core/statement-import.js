@@ -741,6 +741,8 @@ async function applySavings(statement, options) {
       note: op.note || "",
       source: statement.bank || null,
       external_id: op.external_id || null,
+      // правило классификации: «interest» — выплата процентов (учитывается в «получено процентов»)
+      rule: op.rule || null,
       import_batch: batchId,
       created_at: now,
     });

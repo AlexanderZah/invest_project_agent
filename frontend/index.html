@@ -21,16 +21,8 @@
     </button>
   </header>
 
-  <nav class="tabs">
-    <button data-tab="dashboard" class="active" title="Дашборд"><span class="tab-full">Дашборд</span><span class="tab-short">Обзор</span></button>
-    <button data-tab="instruments" title="Инструменты"><span class="tab-full">Инструменты</span><span class="tab-short">Бумаги</span></button>
-    <button data-tab="savings" title="Вклады"><span class="tab-full">Вклады</span><span class="tab-short">Вклады</span></button>
-    <button data-tab="budget" title="Бюджет"><span class="tab-full">Бюджет</span><span class="tab-short">Бюджет</span></button>
-    <button data-tab="cashback" title="Кэшбэк по картам"><span class="tab-full">Кэшбэк</span><span class="tab-short">Кэшбэк</span></button>
-    <button data-tab="calendar" title="Календарь"><span class="tab-full">Календарь</span><span class="tab-short">Выплаты</span></button>
-    <button data-tab="calculator" title="Калькулятор"><span class="tab-full">Калькулятор</span><span class="tab-short">Расчёт</span></button>
-    <button data-tab="settings" title="Настройки"><span class="tab-full">Настройки</span><span class="tab-short">Настр.</span></button>
-  </nav>
+  <!-- Нижняя панель вкладок: рисуется из app.js (основные + «Ещё») -->
+  <nav class="tabs" id="tabs-nav" aria-label="Вкладки"></nav>
 
   <main>
     <!-- ОНБОРДИНГ ПЕРВОГО ЗАПУСКА -->
@@ -259,6 +251,11 @@
               <option value="income">Доходы</option>
             </select>
           </label>
+          <label>Категория:
+            <select id="budget-category-filter">
+              <option value="">Все категории</option>
+            </select>
+          </label>
         </div>
 
         <div class="muted-small swipe-hint">
@@ -364,6 +361,34 @@
             Пока нет пополнений брокерского счёта: загрузите выписку Т-Банка с операциями
             «Пополнение брокерского счета» или дождитесь синхронизации с Т-Инвестициями.
           </div>
+        </div>
+        <div class="chart-block">
+          <div class="chart-header">
+            <h2>Стоимость портфеля</h2>
+            <div class="broker-chart-controls">
+              <div class="broker-period-buttons" id="broker-value-periods">
+                <button type="button" data-broker-period="days" class="active">Дни</button>
+                <button type="button" data-broker-period="months">Месяцы</button>
+                <button type="button" data-broker-period="years">Годы</button>
+              </div>
+              <button
+                type="button"
+                id="broker-history-load"
+                class="link-btn"
+                title="Загрузить дневные цены по операциям за всё время (нужна сеть и токен)"
+              >
+                Загрузить историю
+              </button>
+            </div>
+          </div>
+          <div id="broker-value-wrap" class="chart-wrap">
+            <svg id="broker-value-chart" class="chart-svg" viewBox="0 0 800 240" preserveAspectRatio="xMidYMid meet"></svg>
+          </div>
+          <div id="broker-value-empty" class="chart-empty" hidden>
+            Пока мало данных: стоимость портфеля сохраняется при каждой синхронизации
+            с Т-Инвестициями (один снапшот в день).
+          </div>
+          <div id="broker-history-note" class="muted-small"></div>
         </div>
         <h2>Счета Т-Инвестиций</h2>
         <div id="broker-accounts"></div>
@@ -489,6 +514,13 @@
 
     <!-- НАСТРОЙКИ -->
     <section id="tab-settings" class="tab">
+      <h2 id="tabs-settings-title">Вкладки внизу</h2>
+      <p class="muted-small">
+        Отметьте вкладки, которые показывать на нижней панели. Остальные будут
+        доступны по кнопке «Ещё».
+      </p>
+      <div id="tabs-settings" class="tabs-settings"></div>
+
       <h2>Токен Т-Инвестиций</h2>
       <form id="token-form" class="form">
         <label>Токен (только для чтения):
@@ -541,6 +573,21 @@
       <input type="file" id="backup-import" accept="application/json,.json" hidden />
     </section>
   </main>
+
+  <!-- МЕНЮ «ЕЩЁ»: СКРЫТЫЕ ВКЛАДКИ -->
+  <div id="tabs-more-modal" class="modal" hidden>
+    <div class="modal-backdrop" data-tabs-more-close></div>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-label="Остальные вкладки">
+      <div class="modal-head">
+        <h2>Ещё</h2>
+        <button type="button" class="link-btn" data-tabs-more-close aria-label="Закрыть">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="tabs-more-list" class="tabs-more-list"></div>
+        <button type="button" class="link-btn" data-tabs-open-settings>Настроить вкладки</button>
+      </div>
+    </div>
+  </div>
 
   <!-- КАРТОЧКА ОПЕРАЦИИ БЮДЖЕТА -->
   <div id="budget-tx-modal" class="modal" hidden>

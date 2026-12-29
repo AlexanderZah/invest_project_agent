@@ -440,21 +440,32 @@ textarea {
   flex-wrap: wrap;
 }
 
-.period-buttons {
+.period-buttons,
+.broker-period-buttons {
   display: flex;
   gap: 4px;
 }
 
-.period-buttons button {
+.period-buttons button,
+.broker-period-buttons button {
   padding: 6px 10px;
   font-size: 13px;
 }
 
-.period-buttons button.active {
+.period-buttons button.active,
+.broker-period-buttons button.active {
   background: var(--accent);
   color: #0b1220;
   border-color: transparent;
   font-weight: 600;
+}
+
+/* График стоимости портфеля в «Брокере»: переключатель периода + кнопка истории */
+.broker-chart-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .chart-wrap {
@@ -595,8 +606,10 @@ textarea {
   }
 
   .chart-header { flex-direction: column; align-items: stretch; }
-  .period-buttons { width: 100%; }
-  .period-buttons button { flex: 1 1 0; }
+  .period-buttons,
+  .broker-period-buttons { width: 100%; }
+  .period-buttons button,
+  .broker-period-buttons button { flex: 1 1 0; }
   #chart { height: 220px; }
 }
 
@@ -1338,6 +1351,37 @@ body.modal-open { overflow: hidden; }
 }
 .modal-head h2 { margin: 0; font-size: 17px; }
 .modal-body { display: flex; flex-direction: column; gap: 10px; }
+
+/* Меню «Ещё»: скрытые вкладки */
+.tabs-more-list { display: flex; flex-direction: column; gap: 6px; }
+
+.tabs-more-item {
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 15px;
+}
+
+.tabs-more-item.active { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+
+/* Настройки: какие вкладки показывать в нижней панели */
+.tabs-settings { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+
+.tabs-setting-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 14px;
+}
+
+.tabs-setting-row input { width: 18px; height: 18px; margin: 0; }
 .statement-controls { margin: 0; align-items: flex-end; }
 .statement-controls label { flex: 1 1 220px; min-width: 0; }
 .statement-controls select { width: 100%; }

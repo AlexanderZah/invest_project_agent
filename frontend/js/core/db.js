@@ -5,7 +5,7 @@
 // IndexedDB стирается — поэтому в приложении есть экспорт/импорт бэкапа.
 
 const DB_NAME = "divcash";
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 export const STORES = [
   "meta",
@@ -14,6 +14,7 @@ export const STORES = [
   "positions",
   "trades",
   "portfolio_snapshots",
+  "price_candles",
   "bond_coupons",
   "dividends",
   "forecast_assumptions",
@@ -79,6 +80,13 @@ export function openDb() {
       const snaps = ensureStore("portfolio_snapshots", { keyPath: "id", autoIncrement: true });
       if (!snaps.indexNames.contains("account_id")) {
         snaps.createIndex("account_id", "account_id", { unique: false });
+      }
+
+      // Дневные цены (свечи) инструментов — для истории стоимости портфеля,
+      // восстановленной по операциям (без ожидания накопления снапшотов).
+      const candles = ensureStore("price_candles", { keyPath: "id", autoIncrement: true });
+      if (!candles.indexNames.contains("instrument_id")) {
+        candles.createIndex("instrument_id", "instrument_id", { unique: false });
       }
 
       const coupons = ensureStore("bond_coupons", { keyPath: "id", autoIncrement: true });

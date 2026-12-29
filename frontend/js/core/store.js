@@ -65,6 +65,14 @@ export function createStore(raw = {}) {
       invested_amount: num(s.invested_amount),
       currency: s.currency || "RUB",
     })),
+    // Дневные цены (свечи) по инструментам — история стоимости по операциям
+    priceCandles: (raw.price_candles || []).map((c) => ({
+      ...c,
+      id: num(c.id),
+      instrument_id: num(c.instrument_id),
+      date: toDateStr(c.date),
+      close: num(c.close),
+    })),
     coupons: (raw.bond_coupons || []).map((c) => ({
       ...c,
       id: num(c.id),
@@ -111,6 +119,12 @@ export function createStore(raw = {}) {
       account_id: num(o.account_id),
       amount: num(o.amount),
       date: toDateStr(o.date),
+    })),
+    // Индекс операций импортированных выписок (для процентов по удалённым вкладам)
+    statementOps: (raw.statement_ops || []).map((r) => ({
+      ...r,
+      amount: num(r.amount),
+      date: toDateStr(r.date),
     })),
   };
 
